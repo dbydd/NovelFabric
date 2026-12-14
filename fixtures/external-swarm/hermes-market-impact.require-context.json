@@ -1,0 +1,20 @@
+{
+  "client_request_id": "caller-stable-id",
+  "domain": "market-impact",
+  "title": "Hermes market-impact fixture",
+  "summary": "Infer plausible effects from a caller-provided market signal.",
+  "items": [
+    {
+      "id": "signal-001",
+      "title": "Factory outage signal",
+      "content": "A supplier reported a temporary factory outage that may affect Example Corp deliveries.",
+      "published_at": "2026-06-01T12:00:00Z",
+      "source": "Hermes fixture",
+      "metadata": {
+        "symbol": "EXM"
+      }
+    }
+  ],
+  "questions": ["Which impacts are plausible?", "What should be monitored next?"],
+  "rounds": 1
+}

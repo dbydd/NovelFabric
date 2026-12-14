@@ -1,0 +1,65 @@
+{
+  "inference_id": "external-caller-stable-id-205a0cfa",
+  "project_slug": "external-market-impact",
+  "session_id": "external-caller-stable-id-205a0cfa",
+  "domain": "market-impact",
+  "title": "Hermes market-impact fixture",
+  "rounds_completed": 1,
+  "item_count": 1,
+  "artifact_paths": {
+    "manifest": "projects/external-market-impact/external/inferences/external-caller-stable-id-205a0cfa.json",
+    "report": "projects/external-market-impact/external/reports/external-caller-stable-id-205a0cfa.md",
+    "input_items": [
+      "projects/external-market-impact/external/items/external-caller-stable-id-205a0cfa/001-signal-001.md"
+    ],
+    "session": "projects/external-market-impact/simulation/sessions/external-caller-stable-id-205a0cfa.json",
+    "swarm_rounds": [
+      "projects/external-market-impact/simulation/swarm/external-caller-stable-id-205a0cfa/round-0001.json"
+    ],
+    "context": "projects/external-market-impact/external/context/external-caller-stable-id-205a0cfa.md",
+    "role_reasoning": [
+      "projects/external-market-impact/external/role-reasoning/external-caller-stable-id-205a0cfa/entity-analyst.md",
+      "projects/external-market-impact/external/role-reasoning/external-caller-stable-id-205a0cfa/world-context-analyst.md",
+      "projects/external-market-impact/external/role-reasoning/external-caller-stable-id-205a0cfa/impact-analyst.md",
+      "projects/external-market-impact/external/role-reasoning/external-caller-stable-id-205a0cfa/risk-auditor.md"
+    ]
+  },
+  "summary_markdown": "# External Swarm Inference: Hermes market-impact fixture\n\n- Domain: `market-impact`\n- Items: 1\n- Rounds: 1\n- Runtime: deterministic CLI compatibility wrapper; no network, LLM, or provider invoked.\n\n## Scenario summary\n\nInfer plausible effects from a caller-provided market signal.\n\n## Questions\n\n- Which impacts are plausible?\n- What should be monitored next?\n\n## Source artifacts\n- `projects/external-market-impact/external/items/external-caller-stable-id-205a0cfa/001-signal-001.md` - Factory outage signal\n\n## Context status\n\nProvided context satisfies required NovelFabric context gates.\n\n## Swarm rounds\n- `projects/external-market-impact/simulation/swarm/external-caller-stable-id-205a0cfa/round-0001.json`\n",
+  "context_requirements": {
+    "domain": "market-impact",
+    "title": "Hermes market-impact fixture",
+    "requirements": [],
+    "missing_required_keys": [],
+    "is_ready": true
+  },
+  "role_reasoning": [
+    {
+      "role": "entity-analyst",
+      "model": null,
+      "status": "pi_runtime_not_invoked_deterministic",
+      "output_path": "projects/external-market-impact/external/role-reasoning/external-caller-stable-id-205a0cfa/entity-analyst.md",
+      "summary": "# entity-analyst deterministic compatibility reasoning\n\nNo network, LLM, or provider was invoked by this CLI compatibility wrapper.\nScenario: market-impact / Hermes market-impact fixture\nItems considered: 1\n\n## Evidence artifacts\n- `projects/external-market-impact/external/items/external-caller-stable-id-205a0cfa/001-signal-001.md` - Factory outage signal\n"
+    },
+    {
+      "role": "world-context-analyst",
+      "model": null,
+      "status": "pi_runtime_not_invoked_deterministic",
+      "output_path": "projects/external-market-impact/external/role-reasoning/external-caller-stable-id-205a0cfa/world-context-analyst.md",
+      "summary": "# world-context-analyst deterministic compatibility reasoning\n\nNo network, LLM, or provider was invoked by this CLI compatibility wrapper.\nScenario: market-impact / Hermes market-impact fixture\nItems considered: 1\n\n## Evidence artifacts\n- `projects/external-market-impact/external/items/external-caller-stable-id-205a0cfa/001-signal-001.md` - Factory outage signal\n"
+    },
+    {
+      "role": "impact-analyst",
+      "model": null,
+      "status": "pi_runtime_not_invoked_deterministic",
+      "output_path": "projects/external-market-impact/external/role-reasoning/external-caller-stable-id-205a0cfa/impact-analyst.md",
+      "summary": "# impact-analyst deterministic compatibility reasoning\n\nNo network, LLM, or provider was invoked by this CLI compatibility wrapper.\nScenario: market-impact / Hermes market-impact fixture\nItems considered: 1\n\n## Evidence artifacts\n- `projects/external-market-impact/external/items/external-caller-stable-id-205a0cfa/001-signal-001.md` - Factory outage signal\n"
+    },
+    {
+      "role": "risk-auditor",
+      "model": null,
+      "status": "pi_runtime_not_invoked_deterministic",
+      "output_path": "projects/external-market-impact/external/role-reasoning/external-caller-stable-id-205a0cfa/risk-auditor.md",
+      "summary": "# risk-auditor deterministic compatibility reasoning\n\nNo network, LLM, or provider was invoked by this CLI compatibility wrapper.\nScenario: market-impact / Hermes market-impact fixture\nItems considered: 1\n\n## Evidence artifacts\n- `projects/external-market-impact/external/items/external-caller-stable-id-205a0cfa/001-signal-001.md` - Factory outage signal\n"
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "jsonrpc": "2.0",
+  "id": "infer-1",
+  "method": "tools/call",
+  "params": {
+    "name": "external_swarm_infer",
+    "arguments": {
+      "client_request_id": "caller-stable-id",
+      "domain": "market-impact",
+      "title": "Hermes market-impact fixture",
+      "summary": "Infer plausible effects from a caller-provided market signal.",
+      "items": [
+        {
+          "id": "signal-001",
+          "title": "Factory outage signal",
+          "content": "A supplier reported a temporary factory outage that may affect Example Corp deliveries.",
+          "published_at": "2026-06-01T12:00:00Z",
+          "source": "Hermes fixture",
+          "metadata": {
+            "symbol": "EXM"
+          }
+        }
+      ],
+      "questions": ["Which impacts are plausible?", "What should be monitored next?"],
+      "context": {
+        "entity_cards": [
+          {
+            "id": "entity-example-corp",
+            "kind": "company",
+            "name": "Example Corp",
+            "summary": "A caller-provided company card for the affected entity.",
+            "evidence": ["signal-001"]
+          }
+        ],
+        "background": "Caller-provided context says Example Corp depends on this supplier.",
+        "worldview": "Supply disruptions can affect delivery timing and risk sentiment.",
+        "research_notes": ["Treat single-source claims as uncertain until corroborated."]
+      },
+      "rounds": 1
+    }
+  }
+}

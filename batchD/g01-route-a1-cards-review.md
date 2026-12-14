@@ -1,0 +1,1 @@
+ I have verified the state of the `cards.propose` logic—including the `scaffoldProposalShell` function, the `test/cards/proposals.test.ts` assertions, and the workflow integration points in `src/workflow/index.ts`. I'm now writing the final review report.

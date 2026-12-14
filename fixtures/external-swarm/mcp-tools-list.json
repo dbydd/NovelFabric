@@ -1,0 +1,3 @@
+{
+  "tools": ["external_swarm_infer", "external_swarm_require_context", "external_swarm_get"]
+}
