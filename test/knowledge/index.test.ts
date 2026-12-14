@@ -15,6 +15,7 @@ import {
   validateContextPack,
   validateKnowledgeIndex
 } from "../../src/knowledge/index.js";
+import type { CommandFailure } from "../../src/errors.js";
 
 const VALID_FIXTURE = path.resolve(import.meta.dirname, "../../fixtures/workspaces/valid-basic");
 
@@ -46,11 +47,19 @@ describe("deterministic knowledge and context-pack services", () => {
       "# derived\n",
       "utf8"
     );
+    await fs.writeFile(
+      path.join(workspacePath, "imports", "normalized", "chapter-01.txt"),
+      "规范化后的导入文本\n",
+      "utf8"
+    );
 
     const result = await listKnowledgeSources({ workspacePath });
 
     expect(result.sourceCount).toBeGreaterThan(0);
     expect(result.sources.some((source) => source.path === "cards/world/star-gate.md")).toBe(true);
+    expect(
+      result.sources.some((source) => source.path === "imports/normalized/chapter-01.txt")
+    ).toBe(true);
     expect(result.sources.some((source) => source.path.startsWith("knowledge/"))).toBe(false);
     expect(result.sources.every((source) => source.hash.startsWith("sha256:"))).toBe(true);
   });
@@ -121,6 +130,48 @@ describe("deterministic knowledge and context-pack services", () => {
     expect(insight.citations.every((citation) => citation.hash.startsWith("sha256:"))).toBe(true);
   });
 
+  it("denies knowledge rebuild without knowledge.rebuild even when generic write capabilities remain", async () => {
+    await fs.writeFile(
+      path.join(workspacePath, ".novelfabric", "capabilities.toml"),
+      '[main_agent]\nallow = ["project.manage", "files.write"]\n',
+      "utf8"
+    );
+
+    await expect(
+      rebuildKnowledgeIndex({ workspacePath, actor: "main_agent" })
+    ).rejects.toMatchObject({ code: "capability_denied" } satisfies Partial<CommandFailure>);
+  });
+
+  it("allows knowledge rebuild with the domain capability only", async () => {
+    await fs.writeFile(
+      path.join(workspacePath, ".novelfabric", "capabilities.toml"),
+      '[main_agent]\nallow = ["knowledge.rebuild"]\n',
+      "utf8"
+    );
+
+    const rebuilt = await rebuildKnowledgeIndex({ workspacePath, actor: "main_agent" });
+    expect(rebuilt.writes).toHaveLength(5);
+    expect(rebuilt.writes.every((write) => write.path.startsWith("knowledge/"))).toBe(true);
+  });
+
+  it("denies context-pack build without knowledge.query even when generic write capabilities remain", async () => {
+    await fs.writeFile(
+      path.join(workspacePath, ".novelfabric", "capabilities.toml"),
+      '[main_agent]\nallow = ["project.manage", "files.write"]\n',
+      "utf8"
+    );
+
+    await expect(
+      buildContextPack({
+        workspacePath,
+        actor: "main_agent",
+        kind: "role-turn",
+        query: "星门城市 阿莉娅",
+        outputPath: "knowledge/context-packs/deny-role-turn.json"
+      })
+    ).rejects.toMatchObject({ code: "capability_denied" } satisfies Partial<CommandFailure>);
+  });
+
   it("builds and validates a citation-backed context pack", async () => {
     const built = await buildContextPack({
       workspacePath,
@@ -150,5 +201,24 @@ describe("deterministic knowledge and context-pack services", () => {
     expect(
       staleValidation.issues.some((issue) => issue.code === "context_pack_source_hash_mismatch")
     ).toBe(true);
+  });
+
+  it("allows context-pack build with the domain capability only", async () => {
+    await fs.writeFile(
+      path.join(workspacePath, ".novelfabric", "capabilities.toml"),
+      '[main_agent]\nallow = ["knowledge.query"]\n',
+      "utf8"
+    );
+
+    const built = await buildContextPack({
+      workspacePath,
+      actor: "main_agent",
+      kind: "role-turn",
+      query: "星门城市 阿莉娅",
+      outputPath: "knowledge/context-packs/query-only-role-turn.json"
+    });
+
+    expect(built.outputPath).toBe("knowledge/context-packs/query-only-role-turn.json");
+    expect(built.citationCount).toBeGreaterThan(0);
   });
 });

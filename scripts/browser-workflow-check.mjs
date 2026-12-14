@@ -5,9 +5,8 @@ import os from "node:os";
 import path from "node:path";
 
 const repoDir = path.resolve(import.meta.dirname, "..");
-const rootDir = path.resolve(repoDir, "..");
 const fixture = path.join(repoDir, "fixtures/workspaces/valid-basic");
-const testNovel = path.join(rootDir, "test_novel.txt");
+const testNovel = path.join(repoDir, "fixtures/acceptance/test_novel.txt");
 const workspace = await mkdtemp(path.join(os.tmpdir(), "nf-browser-workflow-"));
 await cp(fixture, workspace, { recursive: true });
 const port = 50031;

@@ -11,6 +11,8 @@ import {
   stableJson,
   stageForAgent,
   type SimulationAppendTurnResult,
+  type SimulationRoundAction,
+  type SimulationRoundConsistencyCheck,
   type SimulationWriteSummary,
   type SwarmRoundStage
 } from "../simulation/index.js";
@@ -187,6 +189,9 @@ export async function createSwarmTask(
     outputSchemaVersion: SIMULATION_TURN_PROPOSAL_SCHEMA_VERSION,
     instructions: [
       "Run semantic work through the NovelFabric-wrapped pi agent SDK.",
+      "Build and use the simulation context-pack before drafting so the proposal cites soul, cards, timeline, memory, and recent session evidence.",
+      "Return a structured M4 round output with intent, reasoningSummary, actions[], consistencyChecks, citations, and evidence.",
+      "Keep legacy summary and action populated for additive compatibility with existing consumers.",
       "Write the final proposal artifact at expectedOutputPath.",
       "Validate with `novelfabric swarm output validate` before applying."
     ]
@@ -197,6 +202,22 @@ export async function createSwarmTask(
     round: request.round,
     agent,
     stage,
+    intent: `${stage}-proposal`,
+    reasoningSummary: `Pending ${stage} proposal for ${agent}. Replace with grounded reasoning before apply.`,
+    actions: [
+      {
+        kind: "proposal",
+        text: "Replace this text with pi-agent generated semantic output before applying."
+      }
+    ],
+    consistencyChecks: [
+      {
+        name: "grounding",
+        status: "WARN",
+        summary: "Pending template must be replaced with grounded consistency checks.",
+        evidence: [taskPath]
+      }
+    ],
     summary: `Pending ${stage} proposal for ${agent}.`,
     action: {
       kind: "proposal",
@@ -250,10 +271,22 @@ export async function validateSwarmOutput(
         message: "Swarm output still appears to be an unedited task template."
       });
     }
+    if (proposal.reasoningSummary.includes("Pending ")) {
+      issues.push({
+        code: "swarm_output_placeholder_reasoning",
+        message: "Swarm output reasoningSummary must be replaced before apply."
+      });
+    }
     if (proposal.action.text.includes("Replace this text")) {
       issues.push({
         code: "swarm_output_placeholder_action",
         message: "Swarm output action text must be replaced before apply."
+      });
+    }
+    if (proposal.actions.some((action) => action.text.includes("Replace this text"))) {
+      issues.push({
+        code: "swarm_output_placeholder_actions",
+        message: "Swarm output actions[] must be replaced before apply."
       });
     }
     const citationHashIssues = await validateCitationHashes(request.workspacePath, read.content);
@@ -327,14 +360,24 @@ export async function materializeSwarmOutputFromAgentTask(
   assertSourceAnchorsGrounded(output.sourceAnchors, citationEvidence, output.resultPath);
   const taskResultCitation = { path: output.resultPath, hash: output.resultHash };
   const actionText = requireActionTextOutput(output, "Swarm action text");
+  const parsedJson = output.parsedJson;
+  const intent = readStructuredIntent(parsedJson, stage);
+  const reasoningSummary = readStructuredReasoningSummary(parsedJson, output.summary);
+  const actions = readStructuredActions(parsedJson, actionText);
+  const consistencyChecks = readStructuredConsistencyChecks(parsedJson, taskResultCitation.path);
+  const summary = assertMaterializedContent(output.summary, "Swarm summary");
   const proposal = {
     schemaVersion: SIMULATION_TURN_PROPOSAL_SCHEMA_VERSION,
     sessionId: session.session.id,
     round: request.round,
     agent,
     stage,
-    summary: assertMaterializedContent(output.summary, "Swarm summary"),
-    action: {
+    intent,
+    reasoningSummary,
+    actions,
+    consistencyChecks,
+    summary,
+    action: actions[0] ?? {
       kind: "pi-agent-proposal",
       text: actionText
     },
@@ -450,6 +493,98 @@ function requiredResultString(value: string | undefined, label: string): string 
     "invalid_swarm_output",
     `Validated swarm output did not include ${label}.`
   );
+}
+
+function readStructuredIntent(parsedJson: Record<string, unknown>, stage: SwarmRoundStage): string {
+  const rawIntent = parsedJson["intent"];
+  if (typeof rawIntent === "string" && rawIntent.trim().length > 0) {
+    return rawIntent.trim();
+  }
+  return `${stage}_decision`;
+}
+
+function readStructuredReasoningSummary(
+  parsedJson: Record<string, unknown>,
+  fallbackSummary: string
+): string {
+  const rawReasoningSummary = parsedJson["reasoningSummary"];
+  if (typeof rawReasoningSummary === "string" && rawReasoningSummary.trim().length >= 12) {
+    return assertMaterializedContent(rawReasoningSummary, "Swarm reasoning summary");
+  }
+  return assertMaterializedContent(fallbackSummary, "Swarm summary");
+}
+
+function readStructuredActions(
+  parsedJson: Record<string, unknown>,
+  fallbackActionText: string
+): readonly SimulationRoundAction[] {
+  const rawActions = parsedJson["actions"];
+  if (Array.isArray(rawActions) && rawActions.length > 0) {
+    const parsedActions = rawActions.flatMap((item) => {
+      if (!isRecord(item)) return [];
+      const kind = item["kind"];
+      const text = item["text"];
+      if (typeof kind !== "string" || typeof text !== "string") return [];
+      return [
+        {
+          kind: kind.trim(),
+          text: assertMaterializedContent(text, "Swarm action")
+        }
+      ];
+    });
+    if (parsedActions.length > 0) return parsedActions;
+  }
+  return [
+    {
+      kind: "pi-agent-proposal",
+      text: assertMaterializedContent(fallbackActionText, "Swarm action text")
+    }
+  ];
+}
+
+function readStructuredConsistencyChecks(
+  parsedJson: Record<string, unknown>,
+  defaultEvidencePath: string
+): readonly SimulationRoundConsistencyCheck[] {
+  const rawChecks = parsedJson["consistencyChecks"];
+  if (Array.isArray(rawChecks)) {
+    const parsedChecks = rawChecks.flatMap((item) => {
+      if (!isRecord(item)) return [];
+      const name = item["name"];
+      const status = item["status"];
+      const summary = item["summary"];
+      const rawEvidence = item["evidence"];
+      if (
+        typeof name !== "string" ||
+        typeof status !== "string" ||
+        typeof summary !== "string" ||
+        !["PASS", "WARN", "BLOCK"].includes(status)
+      ) {
+        return [];
+      }
+      const evidence = Array.isArray(rawEvidence)
+        ? rawEvidence.filter((entry): entry is string => typeof entry === "string")
+        : [];
+      return [
+        {
+          name: name.trim(),
+          status: status as SimulationRoundConsistencyCheck["status"],
+          summary: assertMaterializedContent(summary, `Consistency check '${name}'`),
+          evidence
+        }
+      ];
+    });
+    if (parsedChecks.length > 0) return parsedChecks;
+  }
+  return [
+    {
+      name: "grounding",
+      status: "WARN",
+      summary:
+        "No explicit consistencyChecks provided by task output; fallback grounding check recorded.",
+      evidence: [defaultEvidencePath]
+    }
+  ];
 }
 
 async function validateCitationHashes(

@@ -34,7 +34,7 @@ NovelFabric 是文本优先的小说创作与推演平台：
 - 根目录 `novelfabric` CLI 与共享 TypeScript workspace services 已进入主线
 - 受限 runtime 的 read/glob/patch/write、workspace doctor、workflow、import、cards、memory、simulation、report、web 命令面已进入实现线
 - StoryGraph / StoryRAG / StorySwarm / ReportAgent 已有 V4 代码与验收文档闭环
-- `test_novel.txt` 是 canonical browser acceptance fixture
+- `fixtures/acceptance/test_novel.txt` 是 canonical browser acceptance fixture
 
 最新一次实现与验证状态看 `STATE.md`。当前 `STATE.md` 已记录：
 
@@ -188,7 +188,7 @@ characters -> random-event -> world-maintainer -> kp -> project-auditor
 当前 strict fixture：
 
 ```text
-test_novel.txt
+fixtures/acceptance/test_novel.txt
 ```
 
 验收路径应覆盖：
@@ -196,7 +196,7 @@ test_novel.txt
 1. 浏览器创建项目
 2. 浏览器保存 LLM endpoint/key
 3. 浏览器保存 default model
-4. 浏览器上传 `test_novel.txt`
+4. 浏览器上传 `fixtures/acceptance/test_novel.txt`
 5. 验证导入报告与角色资产
 6. 浏览器进入知识层并重建 StoryGraph/RAG
 7. 验证 GraphRAG 可视化与 edge list
@@ -235,7 +235,12 @@ npm run test:e2e
 npm run test:e2e:workflow
 ```
 
-其中 browser-only acceptance 只能用真实 UI 操作作为成功证据，不能用 console 或 direct API 绕过界面。
+其中：
+
+- `test:e2e` = 稳定的浏览器基础门禁；
+- `test:e2e:workflow` = 更重的 source-workflow 浏览器证据门禁。
+
+`CODEX_INFO` 里的完整 10 步浏览器业务链仍是 target acceptance contract，不代表默认 `test:e2e` 已覆盖全部步骤。browser-only acceptance 只能用真实 UI 操作作为成功证据，不能用 console 或 direct API 绕过界面。
 
 ---
 

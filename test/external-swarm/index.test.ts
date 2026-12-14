@@ -10,11 +10,17 @@ import {
   requireExternalSwarmContext,
   toMcpStructuredResult,
   validateExternalSwarmInference,
-  type ExternalSwarmInferenceRequest
+  type ExternalContextRequirementsResponse,
+  type ExternalSwarmInferenceRequest,
+  type ExternalSwarmInferenceResponse
 } from "../../src/external-swarm/index.js";
 import { readWorkspaceFile } from "../../src/workspace/files.js";
 
 const VALID_FIXTURE = path.resolve(import.meta.dirname, "../../fixtures/workspaces/valid-basic");
+const EXTERNAL_SWARM_FIXTURE_DIR = path.resolve(
+  import.meta.dirname,
+  "../../fixtures/external-swarm"
+);
 const ACTOR = "external_runner";
 
 describe("external swarm compatibility service", () => {
@@ -35,31 +41,23 @@ describe("external swarm compatibility service", () => {
   });
 
   it("creates frozen-shape artifacts and reads them back", async () => {
+    const request = await loadFixtureJson<ExternalSwarmInferenceRequest>(
+      "hermes-market-impact.request.json"
+    );
+    const expected = await loadFixtureJson<ExternalSwarmInferenceResponse>(
+      "hermes-market-impact.response.json"
+    );
     const response = await createOrGetExternalSwarmInference({
       workspacePath,
       actor: ACTOR,
-      request: fixtureRequest()
+      request
     });
 
-    expect(response.inference_id).toMatch(/^external-run-001-/);
-    expect(response.project_slug).toBe("external-market-impact");
+    expect(response).toEqual(expected);
     expect(response.session_id).toBe(response.inference_id);
-    expect(response.rounds_completed).toBe(2);
-    expect(response.item_count).toBe(2);
-    expect(response.artifact_paths.manifest).toBe(
-      `projects/external-market-impact/external/inferences/${response.inference_id}.json`
-    );
-    expect(response.artifact_paths.report).toBe(
-      `projects/external-market-impact/external/reports/${response.inference_id}.md`
-    );
-    expect(response.artifact_paths.context).toBe(
-      `projects/external-market-impact/external/context/${response.inference_id}.md`
-    );
-    expect(response.artifact_paths.input_items).toHaveLength(2);
-    expect(response.artifact_paths.swarm_rounds).toHaveLength(2);
+    expect(response.artifact_paths.input_items).toHaveLength(1);
+    expect(response.artifact_paths.swarm_rounds).toHaveLength(1);
     expect(response.artifact_paths.role_reasoning).toHaveLength(4);
-    expect(response.context_requirements.is_ready).toBe(false);
-    expect(response.context_requirements.missing_required_keys).toContain("background");
     expect(response.role_reasoning[0]?.status).toBe("pi_runtime_not_invoked_deterministic");
 
     const globalManifest = await readWorkspaceFile({
@@ -67,7 +65,7 @@ describe("external swarm compatibility service", () => {
       path: `external/inferences/${response.inference_id}.json`
     });
     expect(JSON.parse(globalManifest.content)).toMatchObject({
-      client_request_id: "run-001",
+      client_request_id: request.client_request_id,
       response: { inference_id: response.inference_id }
     });
 
@@ -88,17 +86,20 @@ describe("external swarm compatibility service", () => {
   });
 
   it("reuses client_request_id runs without writing duplicate audit entries", async () => {
+    const request = await loadFixtureJson<ExternalSwarmInferenceRequest>(
+      "hermes-market-impact.request.json"
+    );
     const first = await createOrGetExternalSwarmInference({
       workspacePath,
       actor: ACTOR,
-      request: fixtureRequest()
+      request
     });
     const auditLineCountAfterFirst = await countAuditLines(workspacePath);
 
     const second = await createOrGetExternalSwarmInference({
       workspacePath,
       actor: ACTOR,
-      request: { ...fixtureRequest(), title: "Changed title ignored by idempotent get" }
+      request: { ...request, title: "Changed title ignored by idempotent get" }
     });
     const auditLineCountAfterSecond = await countAuditLines(workspacePath);
 
@@ -107,55 +108,66 @@ describe("external swarm compatibility service", () => {
   });
 
   it("returns structuredContent-compatible MCP result wrappers", async () => {
+    const request = await loadFixtureJson<ExternalSwarmInferenceRequest>(
+      "hermes-market-impact.require-context.json"
+    );
+    const expectedRequirements = {
+      domain: "market-impact",
+      title: "Hermes market-impact fixture",
+      requirements: [
+        {
+          key: "entity_cards",
+          label: "人物/公司/组织卡",
+          question:
+            "请提供这次推演涉及的公司、人物、组织或资产卡：它是谁、业务/角色、利益暴露、已知风险、证据来源。",
+          required: true,
+          suggested_sources: ["OpenAlice market/news tools", "company filings or profile tools"]
+        },
+        {
+          key: "background",
+          label: "背景设定",
+          question:
+            "请提供主体 agent 查到的背景设定：为什么这些材料要放在同一场景里推演、近期上下文、关键因果假设。",
+          required: true,
+          suggested_sources: ["OpenAlice news archive", "market data context"]
+        },
+        {
+          key: "worldview",
+          label: "世界观/市场机制",
+          question:
+            "请提供推演世界观：市场机制、政策/地缘/行业约束、哪些规则在这个场景里必须保持一致。",
+          required: false,
+          suggested_sources: ["Alice macro/economy tools", "agent research notes"]
+        },
+        {
+          key: "research_notes",
+          label: "主体 agent 研究笔记",
+          question: "请提供主体 agent 已经整理的研究笔记、疑点、需要 NovelFabric 重点检验的假设。",
+          required: false,
+          suggested_sources: ["workspace markdown notes", "inbox/user instructions"]
+        }
+      ],
+      missing_required_keys: ["entity_cards", "background"],
+      is_ready: false
+    } satisfies ExternalContextRequirementsResponse;
     const requirements = await requireExternalSwarmContext({
       workspacePath,
       actor: ACTOR,
-      request: fixtureRequest()
+      request
     });
     const mcp = toMcpStructuredResult(requirements);
 
+    expect(requirements).toEqual(expectedRequirements);
     expect(mcp.structuredContent).toEqual(requirements);
     expect(mcp.content[0].type).toBe("text");
     expect(JSON.parse(mcp.content[0].text)).toEqual(requirements);
   });
 });
 
-function fixtureRequest(): ExternalSwarmInferenceRequest {
-  return {
-    client_request_id: "run-001",
-    domain: "market-impact",
-    title: "Supplier shock scenario",
-    summary: "Two source items should be inferred together for downstream impact.",
-    items: [
-      {
-        id: "item-a",
-        title: "Supplier outage",
-        content: "A critical supplier reported a regional outage.",
-        source: "ops-feed",
-        published_at: "2026-06-01T12:00:00Z",
-        metadata: { symbol: "NFAB" }
-      },
-      {
-        id: "item-b",
-        title: "Logistics delay",
-        content: "Ports reported delays that may compound the supplier outage.",
-        source: "logistics-feed"
-      }
-    ],
-    questions: ["What impacts are plausible?", "Which uncertainties should be monitored?"],
-    context: {
-      entity_cards: [
-        {
-          id: "entity-nfab",
-          kind: "company",
-          name: "Novel Fabrication",
-          summary: "A fixture company exposed to supplier risk.",
-          evidence: ["item-a"]
-        }
-      ]
-    },
-    rounds: 2
-  };
+async function loadFixtureJson<T>(fileName: string): Promise<T> {
+  return JSON.parse(
+    await fs.readFile(path.join(EXTERNAL_SWARM_FIXTURE_DIR, fileName), "utf8")
+  ) as T;
 }
 
 async function countAuditLines(workspacePath: string): Promise<number> {

@@ -6,7 +6,7 @@
 
 NovelFabric V4 is a **CLI-first text workspace harness** with an embedded **pi agent SDK runtime wrapper** for the mono app.
 
-It is not a NovelFabric-owned OpenAI/Anthropic/provider backend. The mono app does, however, need to run LLM-backed tasks for nontechnical Web users. That runtime must be a controlled wrapper around pi agent SDK, with NovelFabric-owned config paths, extensions, tool policy, workspace guardrails, and audit.
+It is not a NovelFabric-owned OpenAI/Anthropic/provider backend. The mono app does, however, need to run LLM-backed tasks for nontechnical Web users. That runtime must be a controlled wrapper around pi agent SDK, with NovelFabric-owned config paths, runtime extension metadata, host-injected custom tools, tool policy, workspace guardrails, and audit.
 
 ```text
 Web user / CLI user
@@ -22,30 +22,30 @@ NovelFabric owns the workspace boundary: layout, CLI contracts, context packs, v
 
 ## 2. Active Companion Documents
 
-| Document                                             | Purpose                                                                                                            |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `v4-cli-command-contract.md`                         | Detailed CLI command surface, JSON envelopes, error codes, capability names, runtime commands, and bridge mapping. |
-| `v4-mono-frontend-plan.md` / `.zh.md`               | Current Web shell integration rules and UI behavior.                                                               |
-| `../research/frontend-reference-study.md`           | UI/reference project lessons for the Web shell.                                                                    |
-| root `AGENTS.md` and `archive/v4-mono-staging-agents.md` | Binding current project constraints plus archived staging constraints when historical context matters.        |
+| Document                                                 | Purpose                                                                                                            |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `v4-cli-command-contract.md`                             | Detailed CLI command surface, JSON envelopes, error codes, capability names, runtime commands, and bridge mapping. |
+| `v4-mono-frontend-plan.md` / `.zh.md`                    | Current Web shell integration rules and UI behavior.                                                               |
+| `../research/frontend-reference-study.md`                | UI/reference project lessons for the Web shell.                                                                    |
+| root `AGENTS.md` and `archive/v4-mono-staging-agents.md` | Binding current project constraints plus archived staging constraints when historical context matters.             |
 
 Historical documents that proposed a NovelFabric-owned provider registry or general LLM backend have been removed or merged here. Do not revive `src/llm/provider.ts` or a separate NovelFabric model/provider stack as the V4 mainline.
 
 ## 3. Non-Negotiable Principles
 
 1. **CLI before Web** — Every meaningful operation must have a `novelfabric` CLI shape before it is exposed as a Web control.
-2. **Mono app wraps pi SDK** — Web users should not configure or operate raw pi/bash. The mono app provides a controlled pi SDK runtime using NovelFabric config, extensions, tool allowlists, and audit.
+2. **Mono app wraps pi SDK** — Web users should not configure or operate raw pi/bash. The mono app provides a controlled pi SDK runtime using NovelFabric config, metadata-only runtime extension records, host-injected custom tools, tool allowlists, and audit.
 3. **NovelFabric config owns the wrapped runtime** — The mono app must redirect pi runtime state/config for NovelFabric sessions into `XDG_CONFIG_HOME/novelfabric` or `$HOME/.config/novelfabric`, not silently depend on a user’s regular global pi environment.
-4. **No raw dangerous tools for nontechnical Web users** — Web-initiated agent sessions must not expose unrestricted `bash`, raw `write`, raw `edit`, arbitrary network, or arbitrary path access. Use NovelFabric custom tools/extensions that call CLI primitives.
+4. **No raw dangerous tools for nontechnical Web users** — Web-initiated agent sessions must not expose unrestricted `bash`, raw `write`, raw `edit`, arbitrary network, or arbitrary path access. Use NovelFabric custom tools or metadata-backed policy records that call CLI primitives.
 5. **Files are truth** — Markdown / JSON / JSONL / TOML workspace files remain canonical. Graphs, RAG indexes, reports, and job state are derived or auditable artifacts.
 6. **One write path** — Durable writes route through shared workspace services with safe path checks, capability checks, protected path policy, conflict detection, atomic writes, and audit.
 7. **Skills before code branches** — If behavior can be expressed as an agent instruction, skill, role profile, soul, prompt template, output schema, or capability rule, it belongs in text assets rather than hidden TypeScript control flow.
 8. **No coded story understanding** — Core TypeScript must not classify source text into cards, synthesize memories, infer timelines, or judge story semantics when that work can be performed by a constrained model/agent task.
 9. **Proposal before apply** — Agent/user outputs become proposals or task artifacts first. CLI validators decide whether they can be applied to canonical files.
 10. **Derived indexes only** — StoryGraph / StoryRAG artifacts can always be rebuilt from workspace source files.
-10. **No fixture branches** — No logic may special-case `test_novel.txt` or any acceptance fixture.
-11. **Frozen external swarm compatibility** — Existing REST/MCP shape remains compatible; new capabilities must be additive or versioned.
-12. **Browser acceptance uses controls only** — Playwright may click UI and inspect visible artifacts, but must not use browser console or direct API calls to bypass UI flows.
+11. **No fixture branches** — No logic may special-case `test_novel.txt` or any acceptance fixture.
+12. **Frozen external swarm compatibility** — Existing REST/MCP shape remains compatible; new capabilities must be additive or versioned.
+13. **Browser acceptance uses controls only** — Playwright may click UI and inspect visible artifacts, but must not use browser console or direct API calls to bypass UI flows.
 
 ## 4. NovelFabric pi Runtime Envelope
 
@@ -54,8 +54,8 @@ The mono app runtime is allowed and required to run LLM-backed tasks, but only i
 ```text
 NovelFabric runtime config root
   → bundled/approved pi settings
-  → NovelFabric pi extensions
-  → sandbox / permission gate / CLI-only write tools
+  → NovelFabric runtime extension metadata / policy records
+  → host-injected sandbox / permission gate / CLI-only write custom tools
   → pi AgentSession
   → task package + skills
   → validated proposals
@@ -88,9 +88,11 @@ Project/workspace-local overlays may live under:
 <workspace>/.pi/prompts/
 ```
 
-The wrapped runtime may read the user’s global pi auth/model configuration only through explicit user opt-in or documented import/migration. NovelFabric-specific extensions and permissions should come from NovelFabric config, not the user’s normal pi agent setup.
+The wrapped runtime may read the user’s global pi auth/model configuration only through explicit user opt-in or documented import/migration. NovelFabric-specific runtime metadata, host-injected tool policy, and permissions should come from NovelFabric config, not the user’s normal pi agent setup.
 
 ### Model roles
+
+`runtime materialize` seeds the initial workflow/acceptance skeleton and keeps credentials external; it does not make the runtime live by itself.
 
 NovelFabric runtime settings split workflow and acceptance models deliberately:
 
@@ -99,9 +101,9 @@ NovelFabric runtime settings split workflow and acceptance models deliberately:
 
 Do not use `flash-vibe` as the default product workflow model. Do not let hard pi tests skip when these model settings or credentials are absent; missing runtime configuration is a failing state.
 
-### Required runtime extensions
+### Runtime extension metadata and host-injected tools
 
-The wrapped runtime should support NovelFabric-provided pi extensions such as:
+The wrapped runtime currently materializes NovelFabric-owned runtime extension metadata / policy records for capabilities such as:
 
 - sandbox / path guard;
 - permission gate;
@@ -112,7 +114,7 @@ The wrapped runtime should support NovelFabric-provided pi extensions such as:
 - `novelfabric_apply_proposal`;
 - `novelfabric_report`.
 
-These extensions call `novelfabric` CLI/shared services internally. They do not perform ad hoc filesystem writes.
+These runtime-root records are metadata-only placeholders, not installed executable extension packages. The actual Web-safe tool surface is currently injected by the host runtime as NovelFabric custom tools, and the SDK AgentSession runs with `noExtensions: true`. Those host-injected tools call `novelfabric` CLI/shared services internally and do not perform ad hoc filesystem writes.
 
 ### Tool policy
 
@@ -122,7 +124,7 @@ For Web-initiated sessions:
 - allow read/search tools only within workspace scope;
 - expose mutations through NovelFabric custom tools or CLI commands;
 - require actor/capability binding per task;
-- record session id, task id, allowed tools, extensions, artifacts, and audit paths.
+- record session id, task id, allowed tools, runtime metadata/tool policy profile, artifacts, and audit paths.
 
 CLI power users may invoke their own external pi/Hermes agent, but any durable NovelFabric project mutation still has to pass through NovelFabric CLI primitives if it is to be treated as valid workspace state.
 
@@ -261,7 +263,7 @@ Agent execution flow:
 ```text
 novelfabric context-pack / task create
   → NovelFabric pi SDK runtime wrapper
-  → pi AgentSession with NovelFabric config/extensions/skills
+  → pi AgentSession with NovelFabric config/metadata/skills plus host-injected custom tools
   → agent reads allowed workspace context
   → agent outputs structured proposal/result
   → novelfabric validate
@@ -352,8 +354,8 @@ Archived gaps stay accepted only while their regression gates remain green:
 ### Phase 2 — Runtime Config / Extension Envelope
 
 - Add `runtime doctor/config/materialize` commands for NovelFabric-owned pi config.
-- Materialize default pi settings, extensions, skills, and prompts under NovelFabric config roots.
-- Define Web-safe tool policies that block raw bash/write/edit for nontechnical sessions.
+- Materialize default pi settings, metadata-only runtime extension records, skills, and prompts under NovelFabric config roots.
+- Define Web-safe tool policies and host-injected custom tools that block raw bash/write/edit for nontechnical sessions.
 
 ### Phase 3 — Agent / Skill Materialization
 

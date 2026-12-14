@@ -68,7 +68,7 @@ async function main() {
       "pi-acceptance",
       "--json"
     ]);
-    await cli([
+    let workflowState = await cli([
       "workflow",
       "start",
       "--workspace",
@@ -79,20 +79,21 @@ async function main() {
       "pi-acceptance",
       "--json"
     ]);
-    for (const stage of ["import.normalize", "import.chapterize", "import.context-pack"]) {
-      await cli([
-        "workflow",
-        "step",
-        "--workspace",
+    while (workflowState.data.nextStage?.id === "import.normalize") {
+      workflowState = await runWorkflowStep(
         workspacePath,
-        "--actor",
+        workflowState.data.jobId,
         "main_agent",
-        "--job",
-        "pi-acceptance",
-        "--input",
-        JSON.stringify({ stage }),
-        "--json"
-      ]);
+        "import.normalize"
+      );
+    }
+    while (workflowState.data.nextStage?.id === "import.context-pack") {
+      workflowState = await runWorkflowStep(
+        workspacePath,
+        workflowState.data.jobId,
+        "main_agent",
+        "import.context-pack"
+      );
     }
 
     const artifacts = await cli([
@@ -213,7 +214,7 @@ async function loadNovelFabricPiRuntimeConfig() {
     parsed = JSON.parse(await fs.readFile(settingsPath, "utf8"));
   } catch (error) {
     fail(
-      `NovelFabric pi acceptance requires ${settingsPath}. Run \`npm run cli -- runtime materialize --actor main_agent --json\`, then configure modelDefaults for generic-writer, testModelDefaults for flash-vibe, and credentials. ${errorMessage(error)}`
+      `NovelFabric pi acceptance requires ${settingsPath}. Run \`npm run cli -- runtime materialize --actor main_agent --json\` to seed the workflow/acceptance model-role skeleton, then replace placeholder provider values, keep modelDefaults on generic-writer, keep testModelDefaults on flash-vibe, and add credentials. ${errorMessage(error)}`
     );
   }
   let roles;
@@ -316,6 +317,22 @@ async function cli(args) {
     fail(`CLI failed for ${args.join(" ")}: ${stdout}`);
   }
   return envelope;
+}
+
+async function runWorkflowStep(workspacePath, jobId, actor, stage) {
+  return await cli([
+    "workflow",
+    "step",
+    "--workspace",
+    workspacePath,
+    "--actor",
+    actor,
+    "--job",
+    jobId,
+    "--input",
+    JSON.stringify({ stage }),
+    "--json"
+  ]);
 }
 
 function findArtifactPath(envelope, stage, name) {

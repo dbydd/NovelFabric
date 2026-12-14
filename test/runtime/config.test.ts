@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Environment } from "../../src/environment.js";
 import type { JsonObject } from "../../src/output.js";
 import {
+  defaultRuntimeRoleSkeleton,
   doctorRuntimeConfig,
   getRuntimePolicy,
   inspectRuntimeConfig,
@@ -58,20 +59,47 @@ describe("NovelFabric pi runtime config services", () => {
     expect(paths.resolution.source).toBe("home-default");
   });
 
-  it("materializes settings, Web-safe policy, and placeholder extension metadata", async () => {
+  it("materializes settings, a workflow/acceptance role skeleton, Web-safe policy, and metadata-only extension placeholders", async () => {
     const environment = makeEnvironment({ xdgConfigHome: tempRoot });
     const result = await materializeRuntimeConfig({ environment, actor: "main_agent" });
+    const expectedSkeleton = defaultRuntimeRoleSkeleton();
 
     expect(result.runtimeRoot).toBe(path.join(tempRoot, "novelfabric", "pi"));
     expect(result.actor).toBe("main_agent");
     expect(result.writtenFiles).toContain(result.settingsPath);
     expect(result.writtenFiles).toContain(result.policyPath);
+    expect(result.roleSkeletonTemplate).toEqual(expectedSkeleton);
+    expect(result.initializationState).toEqual({
+      settingsMaterialized: true,
+      roleSkeletonSeeded: true,
+      providerCredentialsRequired: true,
+      metadataOnlyExtensions: true
+    });
+    expect(result.nextSteps).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("placeholder provider values"),
+        expect.stringContaining("generic-writer"),
+        expect.stringContaining("flash-vibe"),
+        expect.stringContaining("host-injected adapters")
+      ])
+    );
 
     const settings = await readJsonObject(result.settingsPath);
     expect(settings["schemaVersion"]).toBe("novelfabric.pi.runtime.settings.v1");
     expect(settings["runtime"]).toBe("pi-agent-sdk");
     expect(settings["actor"]).toBe("main_agent");
     expect(settings["allowGlobalPiConfig"]).toBe(false);
+    expect(settings["defaultProvider"]).toBe("replace-with-provider");
+    expect(settings["defaultModel"]).toBe("generic-writer");
+    expect(settings["defaultThinkingLevel"]).toBe("medium");
+    expect(settings["modelDefaults"]).toEqual(expectedSkeleton.workflow);
+    expect(settings["testModelDefaults"]).toEqual(expectedSkeleton.acceptance);
+    expect(settings["notes"]).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("model-role skeleton"),
+        expect.stringContaining("replace placeholder provider values")
+      ])
+    );
 
     const policy = await readJsonObject(result.policyPath);
     expect(policy["schemaVersion"]).toBe("novelfabric.pi.runtime.policy.v1");
@@ -97,6 +125,8 @@ describe("NovelFabric pi runtime config services", () => {
 
     const second = await materializeRuntimeConfig({ environment, actor: "role_agent" });
     expect(second.existingFiles).toContain(first.settingsPath);
+    expect(second.initializationState.settingsMaterialized).toBe(false);
+    expect(second.initializationState.roleSkeletonSeeded).toBe(false);
     expect(await fs.readFile(first.settingsPath, "utf8")).toBe('{"schemaVersion":"custom"}\n');
   });
 
@@ -153,6 +183,7 @@ describe("NovelFabric pi runtime config services", () => {
       `${JSON.stringify(
         {
           ...settings,
+          defaultProvider: "axonhub",
           modelsFile: "models.json",
           modelDefaults: {
             provider: "axonhub",

@@ -9,6 +9,10 @@ import { z } from "zod";
 import { addExternalSwarmCommands } from "../../src/commands/external-swarm.js";
 
 const VALID_FIXTURE = path.resolve(import.meta.dirname, "../../fixtures/workspaces/valid-basic");
+const EXTERNAL_SWARM_FIXTURE_DIR = path.resolve(
+  import.meta.dirname,
+  "../../fixtures/external-swarm"
+);
 const ACTOR = "external_runner";
 
 const cliEnvelopeSchema = z.object({
@@ -45,7 +49,28 @@ describe("external-swarm CLI registrar", () => {
       "utf8"
     );
     requestPath = path.join(workspacePath, "request.json");
-    await fs.writeFile(requestPath, JSON.stringify(fixtureRequest(), null, 2), "utf8");
+    const request = await loadFixtureJson("hermes-market-impact.require-context.json");
+    const cliRequest = {
+      ...request,
+      client_request_id: "cli-run-001",
+      domain: "incident-response",
+      title: "Incident update scenario",
+      summary: "Operations wants a compatibility inference over incoming incident updates.",
+      items: [
+        {
+          id: "incident-a",
+          title: "Power loss",
+          content: "A facility reported power loss and degraded service.",
+          source: "incident-feed"
+        }
+      ],
+      questions: ["What operational impacts are plausible?"],
+      context: {
+        research_notes: ["Watch cascading regional effects."]
+      },
+      rounds: 1
+    };
+    await fs.writeFile(requestPath, JSON.stringify(cliRequest, null, 2), "utf8");
   });
 
   afterEach(async () => {
@@ -157,24 +182,8 @@ async function runRegisteredCommand(args: readonly string[]): Promise<CliEnvelop
   return cliEnvelopeSchema.parse(JSON.parse(stdout.trim()));
 }
 
-function fixtureRequest(): unknown {
-  return {
-    client_request_id: "cli-run-001",
-    domain: "incident-response",
-    title: "Incident update scenario",
-    summary: "Operations wants a compatibility inference over incoming incident updates.",
-    items: [
-      {
-        id: "incident-a",
-        title: "Power loss",
-        content: "A facility reported power loss and degraded service.",
-        source: "incident-feed"
-      }
-    ],
-    questions: ["What operational impacts are plausible?"],
-    context: {
-      research_notes: ["Watch cascading regional effects."]
-    },
-    rounds: 1
-  };
+async function loadFixtureJson(fileName: string): Promise<Record<string, unknown>> {
+  return JSON.parse(
+    await fs.readFile(path.join(EXTERNAL_SWARM_FIXTURE_DIR, fileName), "utf8")
+  ) as Record<string, unknown>;
 }

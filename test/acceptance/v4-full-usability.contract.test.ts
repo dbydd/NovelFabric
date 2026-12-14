@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -6,6 +6,17 @@ import { describe, expect, it } from "vitest";
 function readArchive(name: string): string {
   return readFileSync(path.join("docs", "architecture", "archive", name), "utf8");
 }
+
+const ACCEPTANCE_FIXTURE_PATH = path.join("fixtures", "acceptance", "test_novel.txt");
+const ACCEPTANCE_TEMPLATE_PATH = path.join("docs", "qa", "templates", "acceptance-report.md");
+const EXTERNAL_SWARM_FIXTURE_DIR = path.join("fixtures", "external-swarm");
+const EXTERNAL_SWARM_FIXTURE_FILES = [
+  "hermes-market-impact.request.json",
+  "hermes-market-impact.response.json",
+  "hermes-market-impact.mcp-infer.json",
+  "hermes-market-impact.require-context.json",
+  "mcp-tools-list.json"
+] as const;
 
 describe("V4 full-usability acceptance contracts", () => {
   it("exposes the opt-in pi SDK AgentSession acceptance surface", () => {
@@ -38,12 +49,15 @@ describe("V4 full-usability acceptance contracts", () => {
   it("archives Web workflow orchestration and Playwright UI-only acceptance", () => {
     const archive = readArchive("v4-web-workflow-orchestration-archive.md");
     const e2e = readFileSync(path.join("test", "e2e", "source-workflow.spec.ts"), "utf8");
+    const workflowScript = readFileSync(path.join("scripts", "browser-workflow-check.mjs"), "utf8");
 
     expect(archive).toContain("Web workflow orchestration");
     expect(archive).toContain("Playwright UI-only");
     expect(e2e).toContain("runs a source inbox workflow through the browser controls");
     expect(e2e).toContain("验证通过");
     expect(e2e).toContain("writing-draft");
+    expect(e2e).toContain(ACCEPTANCE_FIXTURE_PATH);
+    expect(workflowScript).toContain(ACCEPTANCE_FIXTURE_PATH);
   });
 
   it("archives semantic import materialization with source-grounded artifacts", () => {
@@ -76,7 +90,9 @@ describe("V4 full-usability acceptance contracts", () => {
     expect(archive).toContain("/mcp");
     expect(archive).toContain("structuredContent");
     expect(bridgeTest).toContain("tools/list exposes the three frozen external swarm tools");
-    expect(bridgeTest).toContain("external_swarm_infer");
+    expect(bridgeTest).toContain("hermes-market-impact.request.json");
+    expect(bridgeTest).toContain("hermes-market-impact.response.json");
+    expect(bridgeTest).toContain("mcp-tools-list.json");
   });
 
   it("archives domain-specific capability tightening", () => {
@@ -96,11 +112,52 @@ describe("V4 full-usability acceptance contracts", () => {
       path.join("docs", "qa", "v4-full-usability-acceptance.md"),
       "utf8"
     );
+    const closeoutReport = readFileSync(
+      path.join("docs", "qa", "v4-g01-closeout-acceptance-2026-06-16.md"),
+      "utf8"
+    );
 
     expect(archive).toContain("CLI pi-backed workflow spine smoke: PASS");
     expect(archive).toContain("Canonical NovelFabric business workspace coverage: incomplete");
     expect(archive).toContain("cards/rules");
     expect(archive).toContain("writing/chapters");
     expect(acceptanceDoc.toLowerCase()).toContain("agent-generated workspace resource filling");
+    expect(acceptanceDoc).toContain("broader partial real-path advance, not a closure");
+    expect(acceptanceDoc).toContain("kept-workspace hard gate now also exists");
+    expect(acceptanceDoc).toContain("docs/qa/v4-g01-closeout-acceptance-2026-06-16.md");
+    expect(acceptanceDoc).toContain("PARTIAL");
+    expect(acceptanceDoc).not.toContain("G-01 is closed");
+    expect(closeoutReport).toContain("- PASS / FAIL / PARTIAL: PARTIAL");
+    expect(closeoutReport).toContain("- Remaining gaps:");
+    expect(closeoutReport).toContain("browser acceptance is still short of PASS");
+    expect(closeoutReport).toContain("does **not** close G-01");
+  });
+
+  it("requires the canonical browser acceptance fixture and critical browser assets", () => {
+    expect(existsSync(ACCEPTANCE_FIXTURE_PATH)).toBe(true);
+    expect(existsSync(path.join("test", "e2e", "source-workflow.spec.ts"))).toBe(true);
+    expect(existsSync(path.join("scripts", "browser-workflow-check.mjs"))).toBe(true);
+    expect(existsSync(ACCEPTANCE_TEMPLATE_PATH)).toBe(true);
+  });
+
+  it("requires shared external swarm golden fixtures for contract coverage", () => {
+    for (const fileName of EXTERNAL_SWARM_FIXTURE_FILES) {
+      expect(existsSync(path.join(EXTERNAL_SWARM_FIXTURE_DIR, fileName))).toBe(true);
+    }
+  });
+
+  it("keeps the acceptance report template fields required by QA review", () => {
+    const template = readFileSync(ACCEPTANCE_TEMPLATE_PATH, "utf8");
+
+    for (const requiredField of [
+      "- Commit:",
+      "- Workspace fixture:",
+      "- Workflow job id:",
+      "- Event trace path:",
+      "- Playwright trace:",
+      "- PASS / FAIL / PARTIAL:"
+    ]) {
+      expect(template).toContain(requiredField);
+    }
   });
 });

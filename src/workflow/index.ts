@@ -7,10 +7,7 @@ import {
   materializeSemanticImportFromAgentTask,
   validateSemanticImportArtifact
 } from "../import/semantic.js";
-import {
-  buildImportContextPack,
-  normalizeImportSource
-} from "../import/source.js";
+import { buildImportContextPack, normalizeImportSource } from "../import/source.js";
 import type { ImportContextPack } from "../import/source.js";
 import type {
   KnowledgeCitation,
@@ -53,6 +50,7 @@ import {
   readWorkspaceFile,
   writeWorkspaceFile
 } from "../workspace/files.js";
+import { appendMemory, applySharedMemoryProposal, proposeSharedMemory } from "../memory/service.js";
 
 export type WorkflowStatus = "planned" | "running" | "completed" | "failed" | "cancelled";
 
@@ -261,6 +259,17 @@ export type WorkflowVerifyResult = {
   readonly issues: readonly WorkflowVerifyIssue[];
   readonly status: WorkflowStatus;
   readonly artifactCount: number;
+  readonly closeoutCoverage: readonly WorkflowCloseoutCoverageEntry[];
+};
+
+export type WorkflowCloseoutCoverageEntry = {
+  readonly resourceRoot: string;
+  readonly artifactPath: string | null;
+  readonly hash: string | null;
+  readonly readable: boolean;
+  readonly substantive: boolean;
+  readonly nonTemplate: boolean;
+  readonly hasProvenance: boolean;
 };
 
 export type WorkflowVerifyIssue = {
@@ -788,7 +797,8 @@ export async function verifyWorkflow(
         }
       ],
       status: "failed",
-      artifactCount: 0
+      artifactCount: 0,
+      closeoutCoverage: []
     };
   }
 
@@ -871,12 +881,25 @@ export async function verifyWorkflow(
       message: "Failed workflow state must record failedStage."
     });
   }
+  const closeoutCoverage = await collectWorkflowCloseoutCoverage({
+    workspacePath: request.workspacePath,
+    artifacts: runtime.artifacts
+  });
+  checked.push(
+    ...closeoutCoverage.flatMap((entry) =>
+      entry.artifactPath === null ? [] : [entry.artifactPath]
+    )
+  );
+  if (runtime.state.status === "completed") {
+    issues.push(...closeoutCoverageIssues(closeoutCoverage));
+  }
   return {
     valid: issues.every((issue) => issue.severity !== "error"),
     checked,
     issues,
     status: runtime.state.status,
-    artifactCount: runtime.artifacts.items.length
+    artifactCount: runtime.artifacts.items.length,
+    closeoutCoverage
   };
 }
 
@@ -889,6 +912,180 @@ function isMutableWorkflowArtifact(artifactKind: string, path: string): boolean 
     (artifactKind === "novelfabric.simulation.session" &&
       path.startsWith("simulation/sessions/")) ||
     (artifactKind === "novelfabric.simulation.log" && path.startsWith("simulation/logs/"))
+  );
+}
+
+const WORKFLOW_CLOSEOUT_RESOURCE_ROOTS = [
+  "cards/characters",
+  "cards/rules",
+  "cards/scenes",
+  "cards/world",
+  "memory/global",
+  "memory/chapters",
+  "memory/agents",
+  "timeline/branches",
+  "simulation/turns",
+  "simulation/logs",
+  "writing/chapters"
+] as const;
+
+async function collectWorkflowCloseoutCoverage(request: {
+  readonly workspacePath: string;
+  readonly artifacts: WorkflowArtifactsArtifact;
+}): Promise<readonly WorkflowCloseoutCoverageEntry[]> {
+  return Promise.all(
+    WORKFLOW_CLOSEOUT_RESOURCE_ROOTS.map(async (resourceRoot) => {
+      const evidence = request.artifacts.items.find(
+        (item) =>
+          item.path.startsWith(`${resourceRoot}/`) &&
+          pathContributesToCloseout(resourceRoot, item.path) &&
+          !item.name.includes("template")
+      );
+      if (evidence === undefined) {
+        return {
+          resourceRoot,
+          artifactPath: null,
+          hash: null,
+          readable: false,
+          substantive: false,
+          nonTemplate: false,
+          hasProvenance: false
+        } satisfies WorkflowCloseoutCoverageEntry;
+      }
+      try {
+        const read = await readWorkspaceFile({
+          workspacePath: request.workspacePath,
+          path: evidence.path
+        });
+        const content = read.content;
+        return {
+          resourceRoot,
+          artifactPath: evidence.path,
+          hash: evidence.hash ?? null,
+          readable: true,
+          substantive: isSubstantiveCloseoutContent(content),
+          nonTemplate: isNonTemplateCloseoutContent(content),
+          hasProvenance: hasCloseoutProvenance(content)
+        } satisfies WorkflowCloseoutCoverageEntry;
+      } catch {
+        return {
+          resourceRoot,
+          artifactPath: evidence.path,
+          hash: evidence.hash ?? null,
+          readable: false,
+          substantive: false,
+          nonTemplate: false,
+          hasProvenance: false
+        } satisfies WorkflowCloseoutCoverageEntry;
+      }
+    })
+  );
+}
+
+function closeoutCoverageIssues(
+  coverage: readonly WorkflowCloseoutCoverageEntry[]
+): readonly WorkflowVerifyIssue[] {
+  const issues: WorkflowVerifyIssue[] = [];
+  for (const entry of coverage) {
+    if (entry.artifactPath === null) {
+      issues.push({
+        severity: "warning",
+        code: "workflow_closeout_resource_absent",
+        path: entry.resourceRoot,
+        message: `Completed workflow did not record closeout evidence under '${entry.resourceRoot}'.`
+      });
+      continue;
+    }
+    if (!entry.readable) {
+      issues.push({
+        severity: "error",
+        code: "workflow_closeout_resource_unreadable",
+        path: entry.artifactPath,
+        message: `Closeout artifact '${entry.artifactPath}' exists in workflow evidence but cannot be read.`
+      });
+      continue;
+    }
+    if (!entry.hash?.startsWith("sha256:")) {
+      issues.push({
+        severity: "error",
+        code: "workflow_closeout_hash_missing",
+        path: entry.artifactPath,
+        message: `Closeout artifact '${entry.artifactPath}' must record a workflow hash.`
+      });
+    }
+    if (!entry.substantive) {
+      issues.push({
+        severity: "error",
+        code: "workflow_closeout_not_substantive",
+        path: entry.artifactPath,
+        message: `Closeout artifact '${entry.artifactPath}' must contain substantive, non-empty content.`
+      });
+    }
+    if (!entry.nonTemplate) {
+      issues.push({
+        severity: "error",
+        code: "workflow_closeout_template_content",
+        path: entry.artifactPath,
+        message: `Closeout artifact '${entry.artifactPath}' still looks like template content.`
+      });
+    }
+    if (!entry.hasProvenance) {
+      issues.push({
+        severity: "error",
+        code: "workflow_closeout_provenance_missing",
+        path: entry.artifactPath,
+        message: `Closeout artifact '${entry.artifactPath}' must include provenance/hash evidence in content.`
+      });
+    }
+  }
+  return issues;
+}
+
+function pathContributesToCloseout(resourceRoot: string, artifactPath: string): boolean {
+  if (!artifactPath.startsWith(`${resourceRoot}/`)) return false;
+  if (resourceRoot === "simulation/logs") return artifactPath.endsWith(".jsonl");
+  if (resourceRoot === "simulation/turns") return artifactPath.endsWith(".json");
+  if (
+    resourceRoot.startsWith("cards/") ||
+    resourceRoot.startsWith("memory/") ||
+    resourceRoot === "writing/chapters"
+  ) {
+    return artifactPath.endsWith(".md");
+  }
+  if (resourceRoot === "timeline/branches")
+    return artifactPath.endsWith(".json") || artifactPath.endsWith(".md");
+  return true;
+}
+
+function isSubstantiveCloseoutContent(content: string): boolean {
+  const normalized = content
+    .replace(/\.gitkeep/gu, "")
+    .replace(/\s+/gu, " ")
+    .trim();
+  return normalized.length >= 24;
+}
+
+function isNonTemplateCloseoutContent(content: string): boolean {
+  const normalized = content.toLowerCase();
+  return !(
+    normalized.includes("pending ") ||
+    normalized.includes("source card") ||
+    normalized.includes("template") ||
+    normalized === ".gitkeep"
+  );
+}
+
+function hasCloseoutProvenance(content: string): boolean {
+  const normalized = content.toLowerCase();
+  return (
+    normalized.includes("sha256:") ||
+    normalized.includes("@ sha256:") ||
+    normalized.includes("createdfromtask") ||
+    normalized.includes("source_draft:") ||
+    normalized.includes("citations") ||
+    normalized.includes("evidence") ||
+    normalized.includes("source anchors") ||
+    normalized.includes("sourceanchors")
   );
 }
 
@@ -1165,7 +1362,6 @@ async function executeStage(request: {
         workspacePath: request.workspacePath,
         actor: request.actor,
         contextPackPath,
-        citations: [request.plan.sourcePath],
         outputPath: `proposals/cards/${sessionId}-proposal.json`,
         reason: "workflow cards.propose"
       });
@@ -1198,7 +1394,7 @@ async function executeStage(request: {
         output: objectFromResult(result),
         artifacts: result.applied.map((write) => ({
           stage: request.stage,
-          name: `card-${write.kind}`,
+          name: `card-${write.kind}-${safePathSegment(write.title)}`,
           path: write.path,
           hash: write.hash,
           artifactKind: "text/markdown"
@@ -1595,17 +1791,93 @@ async function executeStage(request: {
         workspacePath: request.workspacePath,
         chapterPath
       });
-      const write = await writeJsonArtifact({
+      const draftPath = requiredArtifactPath(request.artifacts, "writing.draft", "writing-draft");
+      const draftRead = await readWorkspaceFile({
+        workspacePath: request.workspacePath,
+        path: draftPath
+      });
+      const draft = parseJson(draftRead.content, draftPath);
+      if (!isWorkflowWritingDraft(draft)) {
+        throw new CommandFailure(
+          "workflow_writing_draft_invalid",
+          `Writing draft artifact '${draftPath}' has an invalid shape.`
+        );
+      }
+      const chapterHash = result.chapterHash;
+      const chapterWordCount = result.wordCount;
+      if (chapterHash === undefined || chapterWordCount === undefined) {
+        throw new CommandFailure(
+          "workflow_review_closeout_incomplete",
+          `Writing review for '${chapterPath}' did not return canonical hash and word count evidence.`
+        );
+      }
+      const reviewWrite = await writeJsonArtifact({
         workspacePath: request.workspacePath,
         path: `writing/review-notes/${sessionId}.json`,
         actor: request.actor,
         reason: "workflow writing.review",
         value: result
       });
+      const closeout = await writeWorkflowCloseoutEvidence({
+        workspacePath: request.workspacePath,
+        actor: request.actor,
+        jobId: sessionId,
+        role: request.plan.role,
+        sourcePath: request.plan.sourcePath,
+        chapterPath,
+        chapterHash,
+        chapterWordCount,
+        draftPath,
+        draftHash: draftRead.hash,
+        draftTitle: draft.title,
+        sourceAnchors: normalizeWorkflowSourceAnchors(draft.sourceAnchors),
+        reviewPath: reviewWrite.path,
+        reviewHash: reviewWrite.hash,
+        reviewValid: result.valid,
+        reviewIssueCount: result.issues.length,
+        reason: "workflow writing.review closeout evidence"
+      });
       return {
-        output: objectFromResult(result),
+        output: {
+          ...objectFromResult(result),
+          closeoutEvidence: {
+            sharedMemoryPath: closeout.sharedMemoryWrite.path,
+            chapterMemoryPath: closeout.chapterMemoryWrite.path,
+            agentMemoryPath: closeout.agentMemoryWrite.path,
+            timelineBranchPath: closeout.timelineBranchWrite.path
+          }
+        },
         artifacts: [
-          artifactFromWrite(request.stage, "writing-review", write, "novelfabric.writing.review")
+          artifactFromWrite(
+            request.stage,
+            "writing-review",
+            reviewWrite,
+            "novelfabric.writing.review"
+          ),
+          artifactFromWrite(
+            request.stage,
+            "memory-global-shared",
+            closeout.sharedMemoryWrite,
+            "text/markdown"
+          ),
+          artifactFromWrite(
+            request.stage,
+            "memory-chapter-closeout",
+            closeout.chapterMemoryWrite,
+            "text/markdown"
+          ),
+          artifactFromWrite(
+            request.stage,
+            "memory-agent-closeout",
+            closeout.agentMemoryWrite,
+            "text/markdown"
+          ),
+          artifactFromWrite(
+            request.stage,
+            "timeline-branch-closeout",
+            closeout.timelineBranchWrite,
+            "application/json"
+          )
         ]
       };
     }
@@ -1694,6 +1966,240 @@ async function writeTextArtifact(request: {
     bytes: write.bytes,
     auditPath: write.auditPath
   };
+}
+
+type WorkflowWritingDraftForCloseout = {
+  readonly title: string;
+  readonly sourceAnchors?: readonly string[];
+};
+
+type WorkflowCloseoutEvidenceWrites = {
+  readonly sharedMemoryWrite: WorkflowWriteSummary;
+  readonly chapterMemoryWrite: WorkflowWriteSummary;
+  readonly agentMemoryWrite: WorkflowWriteSummary;
+  readonly timelineBranchWrite: WorkflowWriteSummary;
+};
+
+async function writeWorkflowCloseoutEvidence(request: {
+  readonly workspacePath: string;
+  readonly actor: string;
+  readonly jobId: string;
+  readonly role: string;
+  readonly sourcePath: string;
+  readonly chapterPath: string;
+  readonly chapterHash: string;
+  readonly chapterWordCount: number;
+  readonly draftPath: string;
+  readonly draftHash: string;
+  readonly draftTitle: string;
+  readonly sourceAnchors: readonly string[];
+  readonly reviewPath: string;
+  readonly reviewHash: string;
+  readonly reviewValid: boolean;
+  readonly reviewIssueCount: number;
+  readonly reason: string;
+}): Promise<WorkflowCloseoutEvidenceWrites> {
+  const sharedProposal = await proposeSharedMemory({
+    workspacePath: request.workspacePath,
+    actor: request.actor,
+    content: renderWorkflowSharedMemoryContent(request),
+    citations: [request.chapterPath, request.draftPath, request.reviewPath],
+    outputPath: `proposals/memory/${request.jobId}-workflow-closeout.json`,
+    reason: request.reason
+  });
+  const sharedApplied = await applySharedMemoryProposal({
+    workspacePath: request.workspacePath,
+    proposalPath: sharedProposal.proposalPath,
+    actor: request.actor,
+    targetPath: `memory/global/${request.jobId}.md`,
+    reason: request.reason
+  });
+  const chapterMemoryWrite = await writeTextArtifact({
+    workspacePath: request.workspacePath,
+    path: `memory/chapters/${request.jobId}.md`,
+    actor: request.actor,
+    reason: request.reason,
+    content: renderWorkflowChapterMemoryContent(request, sharedProposal.proposalPath)
+  });
+  const agentMemory = await appendMemory({
+    workspacePath: request.workspacePath,
+    actor: request.actor,
+    profile: request.actor,
+    content: renderWorkflowAgentMemoryContent(request)
+  });
+  const timelineBranchWrite = await writeJsonArtifact({
+    workspacePath: request.workspacePath,
+    path: `timeline/branches/${request.jobId}.json`,
+    actor: request.actor,
+    reason: request.reason,
+    value: buildWorkflowTimelineBranchEvidence(request, sharedApplied.targetPath)
+  });
+  return {
+    sharedMemoryWrite: sharedApplied.write,
+    chapterMemoryWrite,
+    agentMemoryWrite: agentMemory,
+    timelineBranchWrite
+  };
+}
+
+function renderWorkflowSharedMemoryContent(request: {
+  readonly jobId: string;
+  readonly role: string;
+  readonly chapterPath: string;
+  readonly chapterHash: string;
+  readonly chapterWordCount: number;
+  readonly draftPath: string;
+  readonly draftHash: string;
+  readonly draftTitle: string;
+  readonly sourceAnchors: readonly string[];
+  readonly reviewPath: string;
+  readonly reviewHash: string;
+  readonly reviewValid: boolean;
+  readonly reviewIssueCount: number;
+}): string {
+  const anchorLines = request.sourceAnchors.map((anchor) => `- ${anchor}`).join("\n");
+  return [
+    `Workflow closeout shared memory for ${request.jobId} records the canonical chapter outcome after writing.review.`,
+    `Role ${request.role} materialized '${request.draftTitle}' into ${request.chapterPath} @ ${request.chapterHash} with ${request.chapterWordCount.toString()} words.`,
+    `Review evidence lives at ${request.reviewPath} @ ${request.reviewHash}; valid=${request.reviewValid ? "true" : "false"}; issueCount=${request.reviewIssueCount.toString()}.`,
+    `Source draft provenance: ${request.draftPath} @ ${request.draftHash}.`,
+    "Source anchors:",
+    anchorLines.length > 0 ? anchorLines : "- no-source-anchors-recorded"
+  ].join("\n");
+}
+
+function renderWorkflowChapterMemoryContent(
+  request: {
+    readonly jobId: string;
+    readonly role: string;
+    readonly chapterPath: string;
+    readonly chapterHash: string;
+    readonly chapterWordCount: number;
+    readonly draftPath: string;
+    readonly draftHash: string;
+    readonly sourceAnchors: readonly string[];
+    readonly reviewPath: string;
+    readonly reviewHash: string;
+  },
+  proposalPath: string
+): string {
+  const anchorLines = request.sourceAnchors.map((anchor) => `- ${anchor}`).join("\n");
+  return [
+    `# Chapter Closeout ${request.jobId}`,
+    "",
+    `- role: ${request.role}`,
+    `- chapter: ${request.chapterPath}`,
+    `- chapter_hash: ${request.chapterHash}`,
+    `- chapter_words: ${request.chapterWordCount.toString()}`,
+    `- source_draft: ${request.draftPath} @ ${request.draftHash}`,
+    `- review_note: ${request.reviewPath} @ ${request.reviewHash}`,
+    `- shared_memory_proposal: ${proposalPath}`,
+    "",
+    "## Evidence",
+    anchorLines.length > 0 ? anchorLines : "- no-source-anchors-recorded",
+    "",
+    `This chapter memory exists so workflow closeout leaves a chapter-scoped evidence trail with source anchors and sha256 provenance for ${request.jobId}.`
+  ].join("\n");
+}
+
+function renderWorkflowAgentMemoryContent(request: {
+  readonly jobId: string;
+  readonly role: string;
+  readonly chapterPath: string;
+  readonly chapterHash: string;
+  readonly draftPath: string;
+  readonly draftHash: string;
+  readonly reviewPath: string;
+  readonly reviewHash: string;
+  readonly sourceAnchors: readonly string[];
+}): string {
+  const anchorLines = request.sourceAnchors.map((anchor) => `- ${anchor}`).join("\n");
+  return [
+    `Workflow closeout ${request.jobId} finished for role ${request.role}.`,
+    `Canonical chapter: ${request.chapterPath} @ ${request.chapterHash}.`,
+    `Draft provenance: ${request.draftPath} @ ${request.draftHash}.`,
+    `Review evidence: ${request.reviewPath} @ ${request.reviewHash}.`,
+    "Retain these source anchors for later recall:",
+    anchorLines.length > 0 ? anchorLines : "- no-source-anchors-recorded"
+  ].join("\n");
+}
+
+function buildWorkflowTimelineBranchEvidence(
+  request: {
+    readonly jobId: string;
+    readonly role: string;
+    readonly sourcePath: string;
+    readonly chapterPath: string;
+    readonly chapterHash: string;
+    readonly chapterWordCount: number;
+    readonly draftPath: string;
+    readonly draftHash: string;
+    readonly draftTitle: string;
+    readonly sourceAnchors: readonly string[];
+    readonly reviewPath: string;
+    readonly reviewHash: string;
+    readonly reviewValid: boolean;
+    readonly reviewIssueCount: number;
+  },
+  sharedMemoryPath: string
+): Record<string, unknown> {
+  return {
+    kind: "novelfabric.timeline.branch-evidence",
+    version: 1,
+    jobId: request.jobId,
+    sessionId: request.jobId,
+    timeline: "main",
+    branchId: request.jobId,
+    role: request.role,
+    sourcePath: request.sourcePath,
+    reason:
+      "Workflow closeout branch evidence records why the canonical writing path exists after writing.review instead of leaving timeline/branches empty.",
+    sourceArtifacts: [
+      { path: request.sourcePath },
+      { path: request.draftPath, hash: request.draftHash, title: request.draftTitle },
+      {
+        path: request.chapterPath,
+        hash: request.chapterHash,
+        wordCount: request.chapterWordCount
+      },
+      {
+        path: request.reviewPath,
+        hash: request.reviewHash,
+        valid: request.reviewValid,
+        issueCount: request.reviewIssueCount
+      },
+      { path: sharedMemoryPath },
+      ...request.sourceAnchors.map((anchor) => ({ anchor }))
+    ],
+    sourceAnchors: request.sourceAnchors,
+    provenance: {
+      chapterHash: request.chapterHash,
+      draftHash: request.draftHash,
+      reviewHash: request.reviewHash
+    }
+  };
+}
+
+function normalizeWorkflowSourceAnchors(
+  sourceAnchors: readonly string[] | undefined
+): readonly string[] {
+  return [
+    ...new Set(
+      (sourceAnchors ?? []).map((anchor) => anchor.trim()).filter((anchor) => anchor.length > 0)
+    )
+  ];
+}
+
+function isWorkflowWritingDraft(value: unknown): value is WorkflowWritingDraftForCloseout {
+  return (
+    isRecord(value) &&
+    value["kind"] === "novelfabric.writing.draft" &&
+    value["version"] === 1 &&
+    typeof value["title"] === "string" &&
+    (value["sourceAnchors"] === undefined ||
+      (Array.isArray(value["sourceAnchors"]) &&
+        value["sourceAnchors"].every((item) => typeof item === "string")))
+  );
 }
 
 async function writeCanonicalImportContextPack(request: {
@@ -1857,10 +2363,7 @@ async function createAndRunWorkflowAgentTask(request: {
   };
 }
 
-function semanticImportSourceAnchors(
-  value: unknown,
-  artifactPath: string
-): readonly string[] {
+function semanticImportSourceAnchors(value: unknown, artifactPath: string): readonly string[] {
   if (!isRecord(value)) {
     throw new CommandFailure(
       "workflow_semantic_import_invalid",
@@ -2408,20 +2911,20 @@ function requiredArtifactPath(
   stage: WorkflowStageId,
   name: string
 ): string {
-  const pathValue = optionalArtifactPath(artifacts, stage, name);
-  if (pathValue !== undefined) return pathValue;
+  return requiredArtifact(artifacts, stage, name).path;
+}
+
+function requiredArtifact(
+  artifacts: WorkflowArtifactsArtifact,
+  stage: WorkflowStageId,
+  name: string
+): WorkflowArtifactItem {
+  const artifact = artifacts.items.find((item) => item.stage === stage && item.name === name);
+  if (artifact !== undefined) return artifact;
   throw new CommandFailure(
     "workflow_artifact_missing",
     `Workflow stage '${stage}' artifact '${name}' is required before continuing.`
   );
-}
-
-function optionalArtifactPath(
-  artifacts: WorkflowArtifactsArtifact,
-  stage: WorkflowStageId,
-  name: string
-): string | undefined {
-  return artifacts.items.find((item) => item.stage === stage && item.name === name)?.path;
 }
 
 function assertMutableState(state: WorkflowStateArtifact): void {

@@ -17,7 +17,7 @@ Every command must:
 - write auditable artifacts or audit records for state changes;
 - be safe for pi/Hermes agents to call repeatedly.
 
-Semantic reasoning should be performed by the NovelFabric mono app's wrapped pi agent SDK runtime or by external agents using NovelFabric skills and context packs. NovelFabric CLI commands own runtime policy, context preparation, validation, apply, audit, and reporting. Core CLI code must not embed hidden story-understanding logic when the same rule can be expressed in `AGENTS.md`, skills, prompts, schemas, or capability manifests. For Web users, the wrapped runtime must use NovelFabric-owned pi config/extension paths and must not expose raw dangerous tools such as unrestricted `bash`, `write`, or `edit`.
+Semantic reasoning should be performed by the NovelFabric mono app's wrapped pi agent SDK runtime or by external agents using NovelFabric skills and context packs. NovelFabric CLI commands own runtime policy, context preparation, validation, apply, audit, and reporting. Core CLI code must not embed hidden story-understanding logic when the same rule can be expressed in `AGENTS.md`, skills, prompts, schemas, or capability manifests. For Web users, the wrapped runtime must use NovelFabric-owned pi config/extension paths and must not expose raw dangerous tools such as unrestricted `bash`, `write`, or `edit`. In the current implementation, those extension paths primarily hold metadata-only runtime records; the executable Web-safe tool surface is host-injected custom tools, with SDK AgentSession configured as `noExtensions: true`.
 
 Runtime model roles are part of the contract:
 
@@ -164,7 +164,7 @@ $XDG_CONFIG_HOME/novelfabric/pi/
 $HOME/.config/novelfabric/pi/
 ```
 
-They may materialize bundled settings, prompts, skills, and extensions such as sandbox/path guards, permission gates, and CLI-only write tools. Web-safe policy must default-deny raw `bash`, raw `write`, raw `edit`, arbitrary network, and arbitrary path access.
+They may materialize bundled settings, prompts, skills, and metadata-only runtime extension records for sandbox/path guards, permission gates, and CLI-only write tools. `runtime materialize` also seeds the minimal model-role skeleton with workflow `modelDefaults=generic-writer` and acceptance `testModelDefaults=flash-vibe`, but only with placeholder provider values; credentials remain an external prerequisite. Those runtime-root files are not installed executable extension packages in the current implementation; the active Web-safe tools are host-injected custom tools. Web-safe policy must default-deny raw `bash`, raw `write`, raw `edit`, arbitrary network, and arbitrary path access.
 
 ## 8. Agent / Skill Commands
 
@@ -192,7 +192,7 @@ novelfabric agent status --workspace <workspace> --task <task-id> --json
 novelfabric agent abort --workspace <workspace> --task <task-id> --json
 ```
 
-`agent run --runtime pi` currently uses the NovelFabric-owned pi CLI bridge with `generic-writer`; `agent run --runtime pi-sdk` is an opt-in SDK AgentSession path covered by `npm run test:pi-sdk-acceptance`. Neither path may route through a NovelFabric-owned provider adapter. The command must validate the task output schema, reject empty or schema-invalid output, record runtime config root, enabled extensions/tool policy, actor, task id, model/provider evidence, and output artifact paths. Workflow pi-task outputs can now materialize domain artifacts through domain commands/services. Web-safe SDK tools, mutation tools, async/SSE streaming, lifecycle routes, runtime task UI, and workflow bridge orchestration are implemented foundations and archived as completed slices.
+`agent run --runtime pi` currently uses the NovelFabric-owned pi CLI bridge with `generic-writer`; `agent run --runtime pi-sdk` is an opt-in SDK AgentSession path covered by `npm run test:pi-sdk-acceptance`. Neither path may route through a NovelFabric-owned provider adapter. The command must validate the task output schema, reject empty or schema-invalid output, record runtime config root, enabled runtime metadata/tool policy, actor, task id, model/provider evidence, and output artifact paths. Workflow pi-task outputs can now materialize domain artifacts through domain commands/services. Web-safe SDK tools, mutation tools, async/SSE streaming, lifecycle routes, runtime task UI, and workflow bridge orchestration are implemented foundations and archived as completed slices.
 
 Recommended task package:
 
@@ -363,6 +363,6 @@ Implemented bridge groups include:
 
 The workflow and agent bridge foundations are implemented and archived as completed slices. Future Web work should extend these groups rather than introduce bypass routes.
 
-Web bridge runtime routes must apply the Web-safe pi policy: NovelFabric config root, bundled/approved extensions, actor-bound capabilities, and no raw dangerous tools for nontechnical sessions.
+Web bridge runtime routes must apply the Web-safe pi policy: NovelFabric config root, bundled/approved runtime metadata plus host-injected custom tools, actor-bound capabilities, and no raw dangerous tools for nontechnical sessions.
 
 No Web route may write files directly or run semantic generation without pi agent SDK/task evidence.

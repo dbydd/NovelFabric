@@ -25,6 +25,22 @@ import { readWorkspaceFile, writeWorkspaceFile } from "../../src/workspace/files
 
 const VALID_FIXTURE = path.resolve(import.meta.dirname, "../../fixtures/workspaces/valid-basic");
 
+async function appendCapabilityManifestSection(
+  workspacePath: string,
+  actor: string,
+  allow: readonly string[]
+): Promise<void> {
+  const lines = [
+    `\n[${actor}]`,
+    `allow = [${allow.map((capability) => `"${capability}"`).join(", ")}]`
+  ];
+  await fs.appendFile(
+    path.join(workspacePath, ".novelfabric/capabilities.toml"),
+    `${lines.join("\n")}\n`,
+    "utf8"
+  );
+}
+
 describe("deterministic simulation and swarm services", () => {
   let workspacePath: string;
 
@@ -88,6 +104,33 @@ describe("deterministic simulation and swarm services", () => {
         round: 1,
         agent: "kp",
         stage: "kp",
+        intent: "kp_adjudication",
+        reasoningSummary:
+          "KP 依据当前钟楼线索、规则卡与最近 session 记录，推动 Aria 在本轮确认回声源并进入下一幕。",
+        actions: [
+          {
+            kind: "scene-advance",
+            text: "Aria 进入钟楼，确认回声来自被封存的时间齿轮。"
+          },
+          {
+            kind: "memory-update",
+            text: "记录 KP 已确认钟楼回声与时间齿轮相关，供后续轮次引用。"
+          }
+        ],
+        consistencyChecks: [
+          {
+            name: "rules",
+            status: "PASS",
+            summary: "进入钟楼前先确认回声来源，符合现有时间齿轮规则。",
+            evidence: ["cards/rules/time-gear.md"]
+          },
+          {
+            name: "timeline",
+            status: "PASS",
+            summary: "本轮只推进当前调查，不改写既有时间点。",
+            evidence: ["timeline/index.json"]
+          }
+        ],
         summary: "KP 让 Aria 在雨城钟楼发现回声源。",
         action: {
           kind: "scene-advance",
@@ -107,6 +150,30 @@ describe("deterministic simulation and swarm services", () => {
     expect(validation.valid).toBe(true);
     expect(validation.agent).toBe("kp");
 
+    const proposalRead = await readWorkspaceFile({ workspacePath, path: task.proposalPath });
+    const proposalPayloadRaw: unknown = JSON.parse(proposalRead.content);
+    const proposalPayload = proposalPayloadRaw as {
+      readonly intent: string;
+      readonly reasoningSummary: string;
+      readonly actions: readonly {
+        readonly kind: string;
+        readonly text: string;
+      }[];
+      readonly consistencyChecks: readonly {
+        readonly name: string;
+        readonly status: string;
+      }[];
+    };
+    expect(proposalPayload.intent).toBe("kp_adjudication");
+    expect(proposalPayload.reasoningSummary).toContain("规则卡");
+    expect(proposalPayload.actions).toHaveLength(2);
+    expect(proposalPayload.consistencyChecks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "rules", status: "PASS" }),
+        expect.objectContaining({ name: "timeline", status: "PASS" })
+      ])
+    );
+
     const appended = await appendSimulationTurn({
       workspacePath,
       session: "session-rain-city",
@@ -115,6 +182,15 @@ describe("deterministic simulation and swarm services", () => {
     });
     expect(appended.turnPath).toBe("simulation/turns/session-rain-city/round-001-001-kp.json");
     expect(appended.sessionWrite.auditPath).toMatch(/^\.novelfabric\/audit\/files\//);
+    expect(appended.turn.intent).toBe("kp_adjudication");
+    expect(appended.turn.reasoningSummary).toContain("钟楼线索");
+    expect(appended.turn.actions).toHaveLength(2);
+    expect(appended.turn.consistencyChecks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "rules", status: "PASS" }),
+        expect.objectContaining({ name: "timeline", status: "PASS" })
+      ])
+    );
 
     const inspected = await inspectSimulationSession({
       workspacePath,
@@ -141,14 +217,200 @@ describe("deterministic simulation and swarm services", () => {
     expect(finalized.completedStages).toContain("kp");
     expect(finalized.missingStages).toContain("characters");
 
+    await writeWorkspaceFile({
+      workspacePath,
+      path: "knowledge/graph/facts.json",
+      actor: "main_agent",
+      content: stableJson({
+        facts: [
+          {
+            id: "fact-rain-city",
+            summary: "雨城钟楼隐藏被封存的时间齿轮。"
+          }
+        ]
+      }),
+      reason: "test knowledge evidence"
+    });
+    await writeWorkspaceFile({
+      workspacePath,
+      path: "agents/kp/soul.md",
+      actor: "main_agent",
+      content: "# KP Soul\n\n维护规则与节奏，记录钟楼异动。\n",
+      reason: "test agent soul evidence"
+    });
+    await writeWorkspaceFile({
+      workspacePath,
+      path: "cards/characters/aria.md",
+      actor: "main_agent",
+      content: "# Aria\n\n调查员，擅长追踪回声。\n",
+      reason: "test character card evidence"
+    });
+    await writeWorkspaceFile({
+      workspacePath,
+      path: "cards/rules/time-gear.md",
+      actor: "main_agent",
+      content: "# 时间齿轮规则\n\n进入钟楼前必须确认回声源。\n",
+      reason: "test rule card evidence"
+    });
+    await writeWorkspaceFile({
+      workspacePath,
+      path: "cards/world/rain-city.md",
+      actor: "main_agent",
+      content: "# 雨城\n\n钟楼深处埋着封存机关。\n",
+      reason: "test world card evidence"
+    });
+    await writeWorkspaceFile({
+      workspacePath,
+      path: "timeline/branches/main.json",
+      actor: "main_agent",
+      content: stableJson({
+        branch: "main",
+        currentTimepoint: "tp-001"
+      }),
+      reason: "test timeline branch evidence"
+    });
+    await writeWorkspaceFile({
+      workspacePath,
+      path: "timeline/timepoints/main/scene-001.json",
+      actor: "main_agent",
+      content: stableJson({
+        id: "tp-001",
+        summary: "Aria 抵达雨城钟楼。"
+      }),
+      reason: "test timeline timepoint evidence"
+    });
+    await writeWorkspaceFile({
+      workspacePath,
+      path: "memory/global/shared-note.md",
+      actor: "main_agent",
+      content: "# Shared memory\n\n雨城调查进入钟楼阶段。\n",
+      reason: "test shared memory evidence"
+    });
+    await writeWorkspaceFile({
+      workspacePath,
+      path: "memory/agents/kp/private-note.md",
+      actor: "main_agent",
+      content: "# KP memory\n\nKP 记录回声来自时间齿轮。\n",
+      reason: "test authorized agent memory evidence"
+    });
+    await writeWorkspaceFile({
+      workspacePath,
+      path: "memory/agents/characters/private-note.md",
+      actor: "main_agent",
+      content: "# Character memory\n\n未经授权的角色私有记忆。\n",
+      reason: "test unauthorized memory should stay private"
+    });
+
+    await appendCapabilityManifestSection(workspacePath, "main_agent", [
+      "simulation.context_pack_as_agent.kp"
+    ]);
+
     const contextPack = await buildSimulationContextPack({
       workspacePath,
       session: "session-rain-city",
       agent: "kp",
-      actor: "main_agent"
+      actor: "main_agent",
+      relevantEntities: ["Aria", "雨城钟楼"]
     });
     expect(contextPack.outputPath).toBe("simulation/context-packs/session-rain-city/kp.json");
     expect(contextPack.turnCount).toBe(1);
+
+    const contextRead = await readWorkspaceFile({ workspacePath, path: contextPack.outputPath });
+    const contextPayloadRaw: unknown = JSON.parse(contextRead.content);
+    const contextPayload = contextPayloadRaw as {
+      readonly currentTimeline: string;
+      readonly relevantEntities: readonly string[];
+      readonly recentSessionEvidence: {
+        readonly sessionManifest: {
+          readonly path: string;
+          readonly turnCount: number;
+        };
+        readonly recentTurns: readonly {
+          readonly path: string;
+          readonly agent: string;
+          readonly summary: string;
+        }[];
+      };
+      readonly knowledgeEvidence: readonly {
+        readonly path: string;
+        readonly excerpt: string;
+      }[];
+      readonly authorizedMemoryEvidence: readonly {
+        readonly path: string;
+        readonly excerpt: string;
+        readonly scope: string;
+      }[];
+      readonly agentSoulEvidence:
+        | {
+            readonly path: string;
+            readonly hash: string;
+            readonly excerpt: string;
+          }
+        | {
+            readonly path: string;
+            readonly missing: true;
+          };
+      readonly cardEvidence: readonly {
+        readonly path: string;
+        readonly excerpt: string;
+      }[];
+      readonly timelineEvidence: readonly {
+        readonly path: string;
+        readonly excerpt: string;
+      }[];
+    };
+    expect(contextPayload.currentTimeline).toBe("main");
+    expect(contextPayload.relevantEntities).toEqual(["Aria", "雨城钟楼"]);
+    expect(contextPayload.recentSessionEvidence.sessionManifest.path).toBe(
+      "simulation/sessions/session-rain-city/session.json"
+    );
+    expect(contextPayload.recentSessionEvidence.sessionManifest.turnCount).toBe(1);
+    expect(contextPayload.recentSessionEvidence.recentTurns).toHaveLength(1);
+    expect(contextPayload.recentSessionEvidence.recentTurns[0]).toMatchObject({
+      agent: "kp",
+      summary: "KP 让 Aria 在雨城钟楼发现回声源。"
+    });
+    const knowledgeFact = contextPayload.knowledgeEvidence.find(
+      (item) => item.path === "knowledge/graph/facts.json"
+    );
+    expect(knowledgeFact?.excerpt).toContain("时间齿轮");
+
+    const globalMemory = contextPayload.authorizedMemoryEvidence.find(
+      (item) => item.path === "memory/global/shared-note.md"
+    );
+    expect(globalMemory?.scope).toBe("global");
+    expect(globalMemory?.excerpt).toContain("钟楼阶段");
+
+    const agentMemory = contextPayload.authorizedMemoryEvidence.find(
+      (item) => item.path === "memory/agents/kp/private-note.md"
+    );
+    expect(agentMemory?.scope).toBe("agent");
+    expect(agentMemory?.excerpt).toContain("时间齿轮");
+    expect(contextPayload.authorizedMemoryEvidence).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: "memory/agents/characters/private-note.md" })
+      ])
+    );
+    expect(contextPayload.agentSoulEvidence.path).toBe("agents/kp/soul.md");
+    if ("missing" in contextPayload.agentSoulEvidence) {
+      throw new Error("Expected kp soul evidence to exist.");
+    }
+    expect(contextPayload.agentSoulEvidence.excerpt).toContain("维护规则与节奏");
+    expect(contextPayload.cardEvidence).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: "cards/characters/aria.md" }),
+        expect.objectContaining({ path: "cards/rules/time-gear.md" }),
+        expect.objectContaining({ path: "cards/world/rain-city.md" })
+      ])
+    );
+    expect(contextPayload.timelineEvidence).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: "timeline/index.json" }),
+        expect.objectContaining({ path: "timeline/branches/main.json" }),
+        expect.objectContaining({ path: "timeline/timepoints/main/scene-001.json" })
+      ])
+    );
+    expect(contextRead.content).not.toContain("未经授权的角色私有记忆");
 
     const report = await renderSimulationReport({
       workspacePath,
@@ -186,6 +448,17 @@ describe("deterministic simulation and swarm services", () => {
         round: 1,
         agent: "characters",
         stage: "characters",
+        intent: "character_decision",
+        reasoningSummary: "角色基于当前调查目标记录关键线索，并为后续系统角色提供可追溯依据。",
+        actions: [{ kind: "role-action", text: "角色记录线索，并保留可追溯调查摘要。" }],
+        consistencyChecks: [
+          {
+            name: "ooc",
+            status: "PASS",
+            summary: "角色行动保持在调查者职责边界内，没有越权获得额外知识。",
+            evidence: [task.taskPath]
+          }
+        ],
         summary: "角色完成行动。",
         action: { kind: "role-action", text: "角色记录线索。" },
         citations: [],
@@ -206,6 +479,168 @@ describe("deterministic simulation and swarm services", () => {
     });
     expect(validation.valid).toBe(false);
     expect(validation.issues.map((issue) => issue.code)).toContain("simulation_turn_hash_mismatch");
+  });
+
+  it("returns an explicit missing marker when the target agent soul file is absent", async () => {
+    await createSimulationSession({
+      workspacePath,
+      objective: "缺失 soul 标记",
+      timeline: "main",
+      actor: "main_agent",
+      sessionId: "session-missing-soul"
+    });
+    await appendCapabilityManifestSection(workspacePath, "main_agent", [
+      "simulation.context_pack_as_agent.kp"
+    ]);
+
+    const contextPack = await buildSimulationContextPack({
+      workspacePath,
+      session: "session-missing-soul",
+      agent: "kp",
+      actor: "main_agent"
+    });
+    const read = await readWorkspaceFile({ workspacePath, path: contextPack.outputPath });
+    const parsedRaw: unknown = JSON.parse(read.content);
+    const parsed = parsedRaw as {
+      readonly agentSoulEvidence: {
+        readonly path: string;
+        readonly missing: true;
+      };
+    };
+
+    expect(parsed.agentSoulEvidence).toEqual({
+      path: "agents/kp/soul.md",
+      missing: true
+    });
+  });
+
+  it("allows explicit capability overrides for building another agent's simulation context pack", async () => {
+    await createSimulationSession({
+      workspacePath,
+      objective: "显式授权跨 agent 上下文",
+      timeline: "main",
+      actor: "main_agent",
+      sessionId: "session-explicit-agent"
+    });
+    await writeWorkspaceFile({
+      workspacePath,
+      path: "memory/agents/kp/private-note.md",
+      actor: "main_agent",
+      content: "# KP memory\n\n显式授权后可读。\n",
+      reason: "test explicit cross-agent capability"
+    });
+    await appendCapabilityManifestSection(workspacePath, "main_agent", [
+      "simulation.context_pack_as_agent.kp"
+    ]);
+
+    const contextPack = await buildSimulationContextPack({
+      workspacePath,
+      session: "session-explicit-agent",
+      agent: "kp",
+      actor: "main_agent"
+    });
+    const read = await readWorkspaceFile({ workspacePath, path: contextPack.outputPath });
+    const parsedRaw: unknown = JSON.parse(read.content);
+    const parsed = parsedRaw as {
+      readonly agent: string;
+      readonly authorizedMemoryEvidence: readonly {
+        readonly path: string;
+        readonly scope: string;
+      }[];
+    };
+
+    expect(parsed.agent).toBe("kp");
+    expect(parsed.authorizedMemoryEvidence).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: "memory/agents/kp/private-note.md", scope: "agent" })
+      ])
+    );
+  });
+
+  it("allows actors to build simulation context packs for their own agent only", async () => {
+    await createSimulationSession({
+      workspacePath,
+      objective: "角色自取上下文",
+      timeline: "main",
+      actor: "main_agent",
+      sessionId: "session-own-agent"
+    });
+    await writeWorkspaceFile({
+      workspacePath,
+      path: "memory/global/shared-note.md",
+      actor: "main_agent",
+      content: "# Shared memory\n\n所有角色可见。\n",
+      reason: "test own agent shared memory"
+    });
+    await writeWorkspaceFile({
+      workspacePath,
+      path: "memory/agents/kp/private-note.md",
+      actor: "main_agent",
+      content: "# KP memory\n\n仅 KP 可读。\n",
+      reason: "test own agent private memory"
+    });
+    await appendCapabilityManifestSection(workspacePath, "kp", ["simulation.append_turn"]);
+
+    const contextPack = await buildSimulationContextPack({
+      workspacePath,
+      session: "session-own-agent",
+      agent: "kp",
+      actor: "kp"
+    });
+    const read = await readWorkspaceFile({ workspacePath, path: contextPack.outputPath });
+    const parsedRaw: unknown = JSON.parse(read.content);
+    const parsed = parsedRaw as {
+      readonly agent: string;
+      readonly authorizedMemoryEvidence: readonly {
+        readonly path: string;
+        readonly scope: string;
+      }[];
+    };
+
+    expect(parsed.agent).toBe("kp");
+    expect(parsed.authorizedMemoryEvidence).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: "memory/global/shared-note.md", scope: "global" }),
+        expect.objectContaining({ path: "memory/agents/kp/private-note.md", scope: "agent" })
+      ])
+    );
+  });
+
+  it("denies unauthorized actors from building another agent's simulation context pack", async () => {
+    await createSimulationSession({
+      workspacePath,
+      objective: "阻止越权读取",
+      timeline: "main",
+      actor: "main_agent",
+      sessionId: "session-denied-agent"
+    });
+    await writeWorkspaceFile({
+      workspacePath,
+      path: "memory/agents/kp/private-note.md",
+      actor: "main_agent",
+      content: "# KP memory\n\n不应被其它 actor 读取。\n",
+      reason: "test denied private memory"
+    });
+
+    await expect(
+      buildSimulationContextPack({
+        workspacePath,
+        session: "session-denied-agent",
+        agent: "kp",
+        actor: "role_agent"
+      })
+    ).rejects.toSatisfy((error: unknown) => {
+      const candidate = error as { readonly code?: unknown; readonly message?: unknown };
+      return (
+        candidate.code === "capability_denied" &&
+        typeof candidate.message === "string" &&
+        candidate.message.includes("simulation.context_pack_as_agent.kp")
+      );
+    });
+
+    await expect(
+      fs.access(path.join(workspacePath, "simulation/context-packs/session-denied-agent/kp.json"))
+    ).rejects.toBeDefined();
   });
 
   it("bounds simulation context-pack source evidence for large imported sources", async () => {
@@ -229,11 +664,12 @@ describe("deterministic simulation and swarm services", () => {
     const contextPack = await buildSimulationContextPack({
       workspacePath,
       session: "session-large-source",
-      agent: "kp",
+      agent: "main_agent",
       actor: "main_agent"
     });
     const read = await readWorkspaceFile({ workspacePath, path: contextPack.outputPath });
-    const parsed = JSON.parse(read.content) as {
+    const parsedRaw: unknown = JSON.parse(read.content);
+    const parsed = parsedRaw as {
       readonly sourceExcerpt: string;
       readonly relevantEntities: readonly string[];
     };
@@ -256,7 +692,7 @@ describe("deterministic simulation and swarm services", () => {
       buildSimulationContextPack({
         workspacePath,
         session: "session-missing-source",
-        agent: "kp",
+        agent: "main_agent",
         actor: "main_agent"
       })
     ).rejects.toMatchObject({ code: "simulation_source_read_failed" });

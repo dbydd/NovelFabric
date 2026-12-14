@@ -1,14 +1,18 @@
 import { type Page } from "@playwright/test";
-import { access } from "node:fs/promises";
+import { access, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test, expect } from "./helpers/bridge-fixture.js";
 
 type WorkflowSnapshot = {
-  readonly text: string;
+  readonly statusText: string;
+  readonly errorText: string;
+  readonly diagnosticText: string;
   readonly completed: number;
   readonly total: number;
   readonly done: boolean;
   readonly failed: boolean;
+  readonly workflowStatus?: string;
+  readonly nextStage?: string;
   readonly stepRunStatus?: string;
   readonly errorSummary: string;
 };
@@ -20,6 +24,10 @@ type StepWaitResult = {
 
 const WORKFLOW_STEP_TIMEOUT_MS = 900_000;
 const WORKFLOW_TOTAL_TIMEOUT_MS = 2_400_000;
+const WORKFLOW_REFRESH_SETTLE_MS = 150;
+const WORKFLOW_RUNNING_POLL_MS = 4_000;
+const WORKFLOW_IDLE_POLL_MS = 1_500;
+const WORKFLOW_DIAGNOSTIC_SLICE = 4_000;
 
 test.describe("source workflow", () => {
   test("runs a source inbox workflow through the browser controls", async ({
@@ -30,8 +38,10 @@ test.describe("source workflow", () => {
     test.setTimeout(WORKFLOW_TOTAL_TIMEOUT_MS);
     page.setDefaultTimeout(120_000);
 
-    const testNovelPath = path.resolve(process.cwd(), "test_novel.txt");
+    const testNovelPath = path.resolve(process.cwd(), "fixtures/acceptance/test_novel.txt");
     await access(testNovelPath);
+
+    await ensureKnowledgeRebuildCapability(workspacePath);
 
     const targetURL = new URL(baseURL);
     targetURL.searchParams.set("workspace", workspacePath);
@@ -42,7 +52,9 @@ test.describe("source workflow", () => {
 
     const fileInput = page.locator('input[type="file"]').first();
     await fileInput.setInputFiles(testNovelPath);
-    await expect(page.getByRole("heading", { name: "imports/source/test_novel.txt" })).toBeVisible({
+    await expect(
+      page.getByRole("heading", { name: `imports/source/${path.basename(testNovelPath)}` })
+    ).toBeVisible({
       timeout: 120_000
     });
     await expect(page.getByText("saved · real workspace").first()).toBeVisible({
@@ -66,7 +78,7 @@ test.describe("source workflow", () => {
       if (snapshot.done) break;
       expect(
         snapshot.failed,
-        `Workflow failed before step ${step.toString()}:\n${snapshot.text}`
+        `Workflow failed before step ${step.toString()}:\n${snapshot.diagnosticText}`
       ).toBe(false);
 
       const previousCompleted = snapshot.completed;
@@ -77,15 +89,18 @@ test.describe("source workflow", () => {
       await refreshWorkflowStatusFromUi(page);
       expect(
         stepResult.state,
-        `Workflow step ${step.toString()} failed:\n${stepResult.snapshot.text}`
+        `Workflow step ${step.toString()} failed:\n${stepResult.snapshot.diagnosticText}`
       ).not.toBe("failed");
     }
 
     snapshot = await readWorkflowSnapshot(page);
-    expect(snapshot.failed, `Workflow ended in failed state:\n${snapshot.text}`).toBe(false);
-    expect(snapshot.done, `Workflow did not reach done/completed state:\n${snapshot.text}`).toBe(
-      true
+    expect(snapshot.failed, `Workflow ended in failed state:\n${snapshot.diagnosticText}`).toBe(
+      false
     );
+    expect(
+      snapshot.done,
+      `Workflow did not reach done/completed state:\n${snapshot.diagnosticText}`
+    ).toBe(true);
     expect(snapshot.completed).toBeGreaterThan(0);
     expect(snapshot.completed).toBe(snapshot.total);
 
@@ -120,6 +135,17 @@ test.describe("source workflow", () => {
   });
 });
 
+async function ensureKnowledgeRebuildCapability(workspacePath: string): Promise<void> {
+  const capabilityPath = path.join(workspacePath, ".novelfabric", "capabilities.toml");
+  const content = await readFile(capabilityPath, "utf8");
+  if (content.includes('"knowledge.rebuild"')) return;
+  const updated = content.replace('"knowledge.query",', '"knowledge.query", "knowledge.rebuild",');
+  if (updated === content) {
+    throw new Error("Could not inject knowledge.rebuild into e2e capability manifest.");
+  }
+  await writeFile(capabilityPath, updated, "utf8");
+}
+
 async function openSourceInbox(page: Page): Promise<void> {
   try {
     await page.getByRole("button", { name: "directory imports" }).click({ timeout: 20_000 });
@@ -134,32 +160,47 @@ async function openSourceInbox(page: Page): Promise<void> {
 }
 
 async function readWorkflowSnapshot(page: Page): Promise<WorkflowSnapshot> {
-  const bodyText = await page.locator("body").innerText();
-  const statusText = await page
-    .locator(".workflow-status-box")
-    .first()
-    .innerText()
-    .catch(() => "");
+  const statusPanel = page.locator(".workflow-status-box").first();
+  const statusText = await statusPanel.innerText().catch(() => "");
   const errorText = await page
     .locator(".error-text")
     .last()
-    .innerText()
+    .textContent()
+    .then((value) => value ?? "")
     .catch(() => "");
-  const text = `${statusText}\n${errorText}\n${bodyText}`;
-  const progressMatch = /(\d+)\/(\d+)/u.exec(statusText);
-  const completed = progressMatch === null ? 0 : Number.parseInt(progressMatch[1] ?? "0", 10);
-  const total = progressMatch === null ? 0 : Number.parseInt(progressMatch[2] ?? "0", 10);
+
+  const completed = parseWorkflowNumericField(statusText, "状态");
+  const total = parseWorkflowNumericField(statusText, "状态", 1);
+  const workflowStatus = parseWorkflowField(statusText, "状态")
+    ?.split("·")
+    .map((part) => part.trim())
+    .find((part) =>
+      ["planned", "running", "completed", "failed", "cancelled"].includes(part.toLowerCase())
+    );
+  const nextStage = parseWorkflowField(statusText, "下一步");
   const stepRunStatus = /step\s+([a-z-]+)/iu.exec(statusText)?.[1];
-  const failed = /failed|工作流执行失败|真实工作流创建失败|验证未通过/iu.test(text);
+  const failed =
+    /failed|工作流执行失败|真实工作流创建失败|验证未通过/iu.test(`${statusText}\n${errorText}`) ||
+    workflowStatus?.toLowerCase() === "failed" ||
+    stepRunStatus === "failed";
+  const done =
+    total > 0 &&
+    completed >= total &&
+    (workflowStatus?.toLowerCase() === "completed" || nextStage === "完成");
+
   return {
-    text,
+    statusText,
+    errorText,
+    diagnosticText: buildWorkflowDiagnosticText({
+      statusText,
+      errorText
+    }),
     completed,
     total,
-    done:
-      total > 0 &&
-      completed >= total &&
-      (/\bcompleted\b/iu.test(statusText) || /下一步\s*完成/u.test(statusText)),
+    done,
     failed,
+    ...(workflowStatus === undefined ? {} : { workflowStatus }),
+    ...(nextStage === undefined ? {} : { nextStage }),
     ...(stepRunStatus === undefined ? {} : { stepRunStatus }),
     errorSummary: errorText.trim().slice(0, 1_000)
   };
@@ -200,29 +241,35 @@ async function waitForWorkflowStepTerminal(
       return { state: "advanced", snapshot: lastSnapshot };
     }
 
-    const status = lastSnapshot.stepRunStatus;
-    if (status === "failed") return { state: "failed", snapshot: lastSnapshot };
-    if (status === "completed" && lastSnapshot.completed <= previousCompleted) {
-      await page.waitForTimeout(1_000);
-      await refreshWorkflowStatusFromUi(page);
-      lastSnapshot = await readWorkflowSnapshot(page);
-      if (lastSnapshot.completed > previousCompleted) {
-        return { state: "advanced", snapshot: lastSnapshot };
-      }
-      if (lastSnapshot.failed) return { state: "failed", snapshot: lastSnapshot };
+    const runStatus = lastSnapshot.stepRunStatus;
+    const workflowStatus = lastSnapshot.workflowStatus?.toLowerCase();
+    if (runStatus === "failed" || workflowStatus === "failed") {
+      return { state: "failed", snapshot: lastSnapshot };
+    }
+    if (
+      (runStatus === "completed" || workflowStatus === "completed") &&
+      lastSnapshot.completed <= previousCompleted
+    ) {
+      await page.waitForTimeout(WORKFLOW_IDLE_POLL_MS);
+      continue;
     }
 
-    await page.waitForTimeout(status === "running" ? 5_000 : 2_000);
+    await page.waitForTimeout(
+      runStatus === "running" ? WORKFLOW_RUNNING_POLL_MS : WORKFLOW_IDLE_POLL_MS
+    );
   }
 
+  const diagnosticSnapshot = await enrichWorkflowSnapshotForFailure(page, lastSnapshot);
   throw new Error(
     [
       `Timed out waiting for workflow step to finish after ${WORKFLOW_STEP_TIMEOUT_MS.toString()}ms.`,
       `Previous completed: ${previousCompleted.toString()}.`,
-      `Last completed: ${lastSnapshot.completed.toString()}/${lastSnapshot.total.toString()}.`,
-      `Last stepRun: ${lastSnapshot.stepRunStatus ?? "unknown"}.`,
-      `Error: ${lastSnapshot.errorSummary || "none"}.`,
-      `Status text: ${lastSnapshot.text.slice(0, 2_000)}`
+      `Last completed: ${diagnosticSnapshot.completed.toString()}/${diagnosticSnapshot.total.toString()}.`,
+      `Workflow status: ${diagnosticSnapshot.workflowStatus ?? "unknown"}.`,
+      `Next stage: ${diagnosticSnapshot.nextStage ?? "unknown"}.`,
+      `Last stepRun: ${diagnosticSnapshot.stepRunStatus ?? "unknown"}.`,
+      `Error: ${diagnosticSnapshot.errorSummary || "none"}.`,
+      `Status text: ${diagnosticSnapshot.diagnosticText}`
     ].join("\n")
   );
 }
@@ -231,5 +278,50 @@ async function refreshWorkflowStatusFromUi(page: Page): Promise<void> {
   const refreshButton = page.getByRole("button", { name: "刷新状态" });
   await expect(refreshButton).toBeEnabled({ timeout: 120_000 });
   await refreshButton.click();
-  await page.waitForTimeout(250);
+  await page.waitForTimeout(WORKFLOW_REFRESH_SETTLE_MS);
+}
+
+function parseWorkflowField(statusText: string, label: string): string | undefined {
+  const escapedLabel = label.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const match = new RegExp(`${escapedLabel}\\s*\\n([^\\n]+)`, "u").exec(statusText);
+  const value = match?.[1]?.trim();
+  return value === undefined || value.length === 0 ? undefined : value;
+}
+
+function parseWorkflowNumericField(statusText: string, label: string, index = 0): number {
+  const value = parseWorkflowField(statusText, label);
+  if (value === undefined) return 0;
+  const match = /(\d+)\/(\d+)/u.exec(value);
+  if (match === null) return 0;
+  return Number.parseInt(match[index + 1] ?? "0", 10);
+}
+
+function buildWorkflowDiagnosticText(parts: {
+  readonly statusText: string;
+  readonly errorText?: string;
+  readonly bodyText?: string;
+}): string {
+  return [parts.statusText.trim(), parts.errorText?.trim() ?? "", parts.bodyText?.trim() ?? ""]
+    .filter((part) => part.length > 0)
+    .join("\n\n")
+    .slice(0, WORKFLOW_DIAGNOSTIC_SLICE);
+}
+
+async function enrichWorkflowSnapshotForFailure(
+  page: Page,
+  snapshot: WorkflowSnapshot
+): Promise<WorkflowSnapshot> {
+  const bodyText = await page
+    .locator("body")
+    .innerText()
+    .then((value) => value.trim())
+    .catch(() => "");
+  return {
+    ...snapshot,
+    diagnosticText: buildWorkflowDiagnosticText({
+      statusText: snapshot.statusText,
+      errorText: snapshot.errorText,
+      bodyText
+    })
+  };
 }

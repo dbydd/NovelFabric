@@ -59,6 +59,7 @@ export type CardsProposeResult = {
   readonly proposalHash: string;
   readonly cardCount: number;
   readonly citationCount: number;
+  readonly cardPaths: readonly string[];
   readonly write: ProposalWriteSummary;
 };
 
@@ -193,7 +194,7 @@ export async function proposeCards(request: CardsProposeRequest): Promise<CardsP
     );
   }
 
-  const proposalCards = [singleProposedCard(request, contextPack, citations)];
+  const proposalCards = buildProposedCards(request, contextPack, citations);
   const proposal: CardProposalArtifact = {
     kind: "novelfabric.cards.proposal",
     version: 1,
@@ -217,6 +218,7 @@ export async function proposeCards(request: CardsProposeRequest): Promise<CardsP
     proposalHash: contentHash(serialized),
     cardCount: proposal.cards.length,
     citationCount: citations.length,
+    cardPaths: proposal.cards.map((card) => card.targetPath),
     write: summarizeWrite(write)
   };
 }
@@ -290,19 +292,34 @@ export async function applyCardProposal(request: CardsApplyRequest): Promise<Car
   return { proposalPath: request.proposalPath, applied, appliedCount: applied.length };
 }
 
-function singleProposedCard(
+function buildProposedCards(
+  request: CardsProposeRequest,
+  contextPack: NovelFabricContextPack | null,
+  citations: readonly KnowledgeCitation[]
+): readonly ProposedCard[] {
+  if (
+    request.content !== undefined ||
+    request.kind !== undefined ||
+    request.targetPath !== undefined
+  ) {
+    return [singleExplicitProposedCard(request, contextPack, citations)];
+  }
+  const semanticCards = cardsFromContextPack(contextPack, citations);
+  if (semanticCards.length > 0) return semanticCards;
+  return [singleExplicitProposedCard(request, contextPack, citations)];
+}
+
+function singleExplicitProposedCard(
   request: CardsProposeRequest,
   contextPack: NovelFabricContextPack | null,
   citations: readonly KnowledgeCitation[]
 ): ProposedCard {
-  const cardKind = request.kind ?? cardKindFromContextPack(contextPack) ?? "world";
-  const title = normalizeTitle(
-    request.title ?? titleFromContextPack(contextPack) ?? "Workspace Card"
-  );
+  const cardKind = request.kind ?? "world";
+  const title = normalizeTitle(request.title ?? defaultProposalTitle(contextPack));
   const targetPath =
     request.targetPath ?? `${CARD_DIRECTORIES[cardKind]}/${safePathSegment(title)}.md`;
   assertCardTarget(targetPath, cardKind);
-  const content = request.content ?? deterministicCardContent(cardKind, title, citations);
+  const content = request.content ?? scaffoldProposalShell(cardKind, title, citations, contextPack);
   return { kind: cardKind, title, targetPath, content, citations };
 }
 
@@ -444,28 +461,159 @@ function assertCardTarget(targetPath: string, kind: CardKind): void {
   }
 }
 
-function deterministicCardContent(
+function cardsFromContextPack(
+  contextPack: NovelFabricContextPack | null,
+  citations: readonly KnowledgeCitation[]
+): readonly ProposedCard[] {
+  if (contextPack?.packKind !== "import-source") return [];
+  const inferredCards: ProposedCard[] = [];
+  const queryTitle = normalizeTitle(defaultProposalTitle(contextPack));
+  const sourceCitation = citations[0] ?? null;
+  const sourceExcerpt = sourceCitation?.excerpt.trim() ?? "";
+  const sourceAnchors = inferAnchorsFromCitation(sourceCitation);
+
+  const worldTitle = queryTitle;
+  inferredCards.push({
+    kind: "world",
+    title: worldTitle,
+    targetPath: `${CARD_DIRECTORIES.world}/${safePathSegment(worldTitle)}.md`,
+    content: substantiveCardMarkdown({
+      kind: "world",
+      title: worldTitle,
+      summary: summarizeExcerpt(sourceExcerpt, "World-state evidence from imported source.", 2),
+      anchors: sourceAnchors,
+      citations,
+      contextPack
+    }),
+    citations
+  });
+
+  const characterCandidate = inferCharacterTitle(sourceExcerpt, sourceAnchors);
+  if (characterCandidate !== null) {
+    inferredCards.push({
+      kind: "character",
+      title: characterCandidate,
+      targetPath: `${CARD_DIRECTORIES.character}/${safePathSegment(characterCandidate)}.md`,
+      content: substantiveCardMarkdown({
+        kind: "character",
+        title: characterCandidate,
+        summary: summarizeExcerpt(
+          sourceExcerpt,
+          `${characterCandidate} is directly grounded in the imported source and should remain a canonical actor seed.`,
+          2
+        ),
+        anchors: sourceAnchors,
+        citations,
+        contextPack
+      }),
+      citations
+    });
+  }
+
+  const sceneTitle = inferSceneTitle(sourceExcerpt, queryTitle);
+  if (sceneTitle !== null) {
+    inferredCards.push({
+      kind: "scene",
+      title: sceneTitle,
+      targetPath: `${CARD_DIRECTORIES.scene}/${safePathSegment(sceneTitle)}.md`,
+      content: substantiveCardMarkdown({
+        kind: "scene",
+        title: sceneTitle,
+        summary: summarizeExcerpt(
+          sourceExcerpt,
+          `${sceneTitle} captures the opening situation evidenced by the imported source.`,
+          2
+        ),
+        anchors: sourceAnchors,
+        citations,
+        contextPack
+      }),
+      citations
+    });
+  }
+
+  return dedupeProposedCards(inferredCards);
+}
+
+function substantiveCardMarkdown(request: {
+  readonly kind: CardKind;
+  readonly title: string;
+  readonly summary: string;
+  readonly anchors: readonly string[];
+  readonly citations: readonly KnowledgeCitation[];
+  readonly contextPack: NovelFabricContextPack | null;
+}): string {
+  const contextLine =
+    request.contextPack === null
+      ? "- context_pack: none"
+      : `- context_pack: ${request.contextPack.query.trim() || request.contextPack.packKind}`;
+  const citationLines = request.citations.map(
+    (citation) =>
+      `- ${citation.sourcePath}:${citation.lineRange.start.toString()}-${citation.lineRange.end.toString()} @ ${citation.hash}`
+  );
+  const anchorLines =
+    request.anchors.length === 0
+      ? ["- no-anchor-extracted"]
+      : request.anchors.map((anchor) => `- ${anchor}`);
+  return (
+    [
+      `# ${request.title}`,
+      "",
+      `- card_kind: ${request.kind}`,
+      "- status: substantive-closeout-evidence",
+      contextLine,
+      `- evidence_count: ${request.citations.length.toString()}`,
+      "",
+      "## Summary",
+      request.summary,
+      "",
+      "## Source Anchors",
+      ...anchorLines,
+      "",
+      "## Citations",
+      ...citationLines,
+      "",
+      "## Provenance",
+      "- created_from: cards.propose semantic closeout materialization",
+      `- title_slug: ${safePathSegment(request.title)}`,
+      `- summary_sha256: ${contentHash(request.summary)}`
+    ].join("\n") + "\n"
+  );
+}
+
+function scaffoldProposalShell(
   kind: CardKind,
   title: string,
-  citations: readonly KnowledgeCitation[]
+  citations: readonly KnowledgeCitation[],
+  contextPack: NovelFabricContextPack | null
 ): string {
   const citationLines = citations.map(
     (citation) =>
-      `- ${citation.sourcePath}:${citation.lineRange.start.toString()}-${citation.lineRange.end.toString()}`
+      `- ${citation.sourcePath}:${citation.lineRange.start.toString()}-${citation.lineRange.end.toString()} @ ${citation.hash}`
   );
-  const excerpt = citations[0]?.excerpt.trim() ?? "";
+  const contextLine =
+    contextPack === null
+      ? "- context_pack: none"
+      : `- context_pack: ${contextPack.query.trim() || contextPack.packKind}`;
   return (
     [
       `# ${title}`,
       "",
       `- card_kind: ${kind}`,
-      "- status: proposed",
+      "- status: proposal-shell",
+      "- semantic_owner: agent-or-user-followup",
+      contextLine,
       "",
       "## Evidence",
       ...citationLines,
       "",
-      "## Notes",
-      excerpt
+      "## Proposed Semantic Fill",
+      "- pending: populate canonical card facts via agent/user proposal before closeout",
+      "",
+      "## Scope Boundary",
+      "- This artifact is a scaffold shell, not a semantic closeout card.",
+      "- Deterministic cards.propose only records target path and citation provenance.",
+      "- Add substantive card content in a later proposal/apply step owned by an agent or user."
     ]
       .join("\n")
       .trimEnd() + "\n"
@@ -482,20 +630,61 @@ function cardKindForPath(pathValue: string): CardKind | null {
   return null;
 }
 
-function cardKindFromContextPack(contextPack: NovelFabricContextPack | null): CardKind | null {
-  const packKind = contextPack?.packKind.toLowerCase();
-  if (packKind === undefined) return null;
-  if (packKind.includes("character")) return "character";
-  if (packKind.includes("scene")) return "scene";
-  if (packKind.includes("rule")) return "rule";
-  if (packKind.includes("world")) return "world";
-  return null;
+function defaultProposalTitle(contextPack: NovelFabricContextPack | null): string {
+  if (contextPack === null) return "Workspace Card Proposal";
+  const query = contextPack.query.trim();
+  if (query.length === 0) return "Workspace Card Proposal";
+  return `Card Proposal: ${query.split(/\s+/).slice(0, 8).join(" ")}`;
 }
 
-function titleFromContextPack(contextPack: NovelFabricContextPack | null): string | null {
-  const query = contextPack?.query.trim();
-  if (query === undefined || query.length === 0) return null;
-  return query.split(/\s+/).slice(0, 8).join(" ");
+function inferCharacterTitle(excerpt: string, anchors: readonly string[]): string | null {
+  const anchorCandidate = anchors.find((anchor) => /[\u4e00-\u9fff]{2,6}/u.test(anchor));
+  if (anchorCandidate !== undefined) {
+    const anchorMatch = /([\u4e00-\u9fff]{2,6})/.exec(anchorCandidate);
+    if (anchorMatch?.[1] !== undefined) return anchorMatch[1];
+  }
+  const excerptMatch = /([\u4e00-\u9fff]{2,6})/.exec(excerpt);
+  return excerptMatch?.[1] ?? null;
+}
+
+function inferSceneTitle(excerpt: string, fallback: string): string | null {
+  const trimmed = excerpt.replace(/\s+/gu, " ").trim();
+  if (trimmed.length === 0) return null;
+  return normalizeTitle(`${fallback} Scene`);
+}
+
+function inferAnchorsFromCitation(citation: KnowledgeCitation | null): readonly string[] {
+  if (citation === null) return [];
+  const lines = citation.excerpt
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith("#"));
+  return [...new Set(lines.slice(0, 3))];
+}
+
+function summarizeExcerpt(excerpt: string, fallback: string, minimumSentences: number): string {
+  const compact = excerpt.replace(/\s+/gu, " ").trim();
+  if (compact.length === 0) return fallback;
+  const parts = compact
+    .split(/[。！？.!?]/u)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0)
+    .slice(0, minimumSentences);
+  const summary = parts.join("。 ").trim();
+  if (summary.length >= 24) return `${summary}${summary.endsWith("。") ? "" : "。"}`;
+  return `${compact}${compact.endsWith("。") ? "" : "。"}`;
+}
+
+function dedupeProposedCards(cards: readonly ProposedCard[]): readonly ProposedCard[] {
+  const seen = new Set<string>();
+  const deduped: ProposedCard[] = [];
+  for (const card of cards) {
+    const key = `${card.kind}:${card.targetPath}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(card);
+  }
+  return deduped;
 }
 
 function markdownTitle(content: string): string | null {

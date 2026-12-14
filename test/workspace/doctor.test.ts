@@ -32,6 +32,17 @@ describe("inspectWorkspace", () => {
       }
     });
 
+    it("includes the canonical normalized import inbox and active session file", async () => {
+      const report = await inspectWorkspace(VALID_FIXTURE);
+      const normalizedCheck = report.checks.find((check) => check.path === "imports/normalized");
+      const activeSessionCheck = report.checks.find(
+        (check) => check.path === "simulation/active-session.txt"
+      );
+
+      expect(normalizedCheck?.status).toBe("present");
+      expect(activeSessionCheck?.status).toBe("present");
+    });
+
     it("resolves workspaceRoot to the absolute fixture path", async () => {
       const report = await inspectWorkspace(VALID_FIXTURE);
       expect(report.workspaceRoot).toBe(path.resolve(VALID_FIXTURE));

@@ -9,7 +9,7 @@ import { z } from "zod";
 import { addSimulationCommands } from "../../src/commands/simulation.js";
 import { addSwarmCommands } from "../../src/commands/swarm.js";
 import { SIMULATION_TURN_PROPOSAL_SCHEMA_VERSION, stableJson } from "../../src/simulation/index.js";
-import { writeWorkspaceFile } from "../../src/workspace/files.js";
+import { contentHash, writeWorkspaceFile } from "../../src/workspace/files.js";
 
 const VALID_FIXTURE = path.resolve(import.meta.dirname, "../../fixtures/workspaces/valid-basic");
 
@@ -139,6 +139,47 @@ describe("simulation and swarm command registrations", () => {
 
     await writeWorkspaceFile({
       workspacePath,
+      path: "agents/kp/soul.md",
+      actor: "main_agent",
+      content: "# KP Soul\n\n守住规则并追踪钟楼回声。\n"
+    });
+    await writeWorkspaceFile({
+      workspacePath,
+      path: "cards/characters/aria.md",
+      actor: "main_agent",
+      content: "# Aria\n\n调查员，专注追踪钟楼回声。\n"
+    });
+    await writeWorkspaceFile({
+      workspacePath,
+      path: "cards/rules/time-gear.md",
+      actor: "main_agent",
+      content: "# 时间齿轮规则\n\n必须先确认回声来源。\n"
+    });
+    await writeWorkspaceFile({
+      workspacePath,
+      path: "cards/world/rain-city.md",
+      actor: "main_agent",
+      content: "# 雨城\n\n钟楼深处封存旧机关。\n"
+    });
+    await writeWorkspaceFile({
+      workspacePath,
+      path: "timeline/branches/main.json",
+      actor: "main_agent",
+      content: stableJson({ branch: "main", currentTimepoint: "tp-001" })
+    });
+    await writeWorkspaceFile({
+      workspacePath,
+      path: "timeline/timepoints/main/scene-001.json",
+      actor: "main_agent",
+      content: stableJson({ id: "tp-001", summary: "Aria 进入钟楼。" })
+    });
+    await fs.appendFile(
+      path.join(workspacePath, ".novelfabric/capabilities.toml"),
+      '\n[main_agent]\nallow = ["simulation.context_pack_as_agent.kp"]\n',
+      "utf8"
+    );
+    await writeWorkspaceFile({
+      workspacePath,
       path: task.data.proposalPath ?? "missing.json",
       actor: "main_agent",
       content: stableJson({
@@ -147,6 +188,21 @@ describe("simulation and swarm command registrations", () => {
         round: 1,
         agent: "kp",
         stage: "kp",
+        intent: "kp_adjudication",
+        reasoningSummary:
+          "KP 根据钟楼回声调查目标、角色卡与规则卡，推进 Aria 进入钟楼并记录可追溯发现。",
+        actions: [
+          { kind: "scene-advance", text: "Aria 进入钟楼并记录回声源。" },
+          { kind: "memory-update", text: "在 session 证据中记录钟楼回声与封存机关的关联。" }
+        ],
+        consistencyChecks: [
+          {
+            name: "rules",
+            status: "PASS",
+            summary: "先确认回声来源再推进调查，符合时间齿轮规则卡。",
+            evidence: ["cards/rules/time-gear.md"]
+          }
+        ],
         summary: "KP 推动 Aria 发现钟楼回声。",
         action: { kind: "scene-advance", text: "Aria 进入钟楼并记录回声源。" },
         citations: ["project.md"],
@@ -166,6 +222,31 @@ describe("simulation and swarm command registrations", () => {
     ]);
     expect(valid.data.valid).toBe(true);
 
+    const proposalContent = await fs.readFile(
+      path.join(workspacePath, task.data.proposalPath ?? "missing.json"),
+      "utf8"
+    );
+    const parsedProposalRaw: unknown = JSON.parse(proposalContent);
+    const parsedProposal = parsedProposalRaw as {
+      readonly intent: string;
+      readonly reasoningSummary: string;
+      readonly actions: readonly {
+        readonly kind: string;
+      }[];
+      readonly consistencyChecks: readonly {
+        readonly name: string;
+        readonly status: string;
+      }[];
+    };
+    expect(parsedProposal.intent).toBe("kp_adjudication");
+    expect(parsedProposal.reasoningSummary).toContain("规则卡");
+    expect(parsedProposal.actions).toEqual(
+      expect.arrayContaining([expect.objectContaining({ kind: "scene-advance" })])
+    );
+    expect(parsedProposal.consistencyChecks).toEqual(
+      expect.arrayContaining([expect.objectContaining({ name: "rules", status: "PASS" })])
+    );
+
     const applied = await runRegisteredCommand([
       "swarm",
       "output",
@@ -180,6 +261,29 @@ describe("simulation and swarm command registrations", () => {
     ]);
     expect(applied.command).toBe("swarm output apply");
     expect(applied.data.turnPath).toBe("simulation/turns/session-cli-flow/round-001-001-kp.json");
+
+    const turnContent = await fs.readFile(
+      path.join(workspacePath, applied.data.turnPath ?? "missing.json"),
+      "utf8"
+    );
+    const parsedTurnRaw: unknown = JSON.parse(turnContent);
+    const parsedTurn = parsedTurnRaw as {
+      readonly intent: string;
+      readonly reasoningSummary: string;
+      readonly actions: readonly {
+        readonly kind: string;
+      }[];
+      readonly consistencyChecks: readonly {
+        readonly name: string;
+        readonly status: string;
+      }[];
+    };
+    expect(parsedTurn.intent).toBe("kp_adjudication");
+    expect(parsedTurn.reasoningSummary).toContain("钟楼回声调查目标");
+    expect(parsedTurn.actions).toHaveLength(2);
+    expect(parsedTurn.consistencyChecks).toEqual(
+      expect.arrayContaining([expect.objectContaining({ name: "rules", status: "PASS" })])
+    );
 
     const finalized = await runRegisteredCommand([
       "swarm",
@@ -216,6 +320,49 @@ describe("simulation and swarm command registrations", () => {
     ]);
     expect(contextPack.command).toBe("simulation context-pack");
     expect(contextPack.data.outputPath).toBe("simulation/context-packs/session-cli-flow/kp.json");
+
+    const contextPackContent = await fs.readFile(
+      path.join(workspacePath, contextPack.data.outputPath ?? "missing.json"),
+      "utf8"
+    );
+    const parsedContextPackRaw: unknown = JSON.parse(contextPackContent);
+    const parsedContextPack = parsedContextPackRaw as {
+      readonly agentSoulEvidence:
+        | {
+            readonly path: string;
+            readonly hash: string;
+            readonly excerpt: string;
+          }
+        | {
+            readonly path: string;
+            readonly missing: true;
+          };
+      readonly cardEvidence: readonly {
+        readonly path: string;
+      }[];
+      readonly timelineEvidence: readonly {
+        readonly path: string;
+      }[];
+    };
+    expect(parsedContextPack.agentSoulEvidence).toEqual({
+      path: "agents/kp/soul.md",
+      hash: contentHash("# KP Soul\n\n守住规则并追踪钟楼回声。\n"),
+      excerpt: "# KP Soul\n\n守住规则并追踪钟楼回声。\n"
+    });
+    expect(parsedContextPack.cardEvidence).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: "cards/characters/aria.md" }),
+        expect.objectContaining({ path: "cards/rules/time-gear.md" }),
+        expect.objectContaining({ path: "cards/world/rain-city.md" })
+      ])
+    );
+    expect(parsedContextPack.timelineEvidence).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: "timeline/index.json" }),
+        expect.objectContaining({ path: "timeline/branches/main.json" }),
+        expect.objectContaining({ path: "timeline/timepoints/main/scene-001.json" })
+      ])
+    );
 
     const validation = await runRegisteredCommand([
       "simulation",
@@ -263,5 +410,6 @@ async function runRegisteredCommand(args: readonly string[]): Promise<CliEnvelop
   } finally {
     writeSpy.mockRestore();
   }
-  return cliEnvelopeSchema.parse(JSON.parse(stdout.trim()));
+  const parsedStdout: unknown = JSON.parse(stdout.trim());
+  return cliEnvelopeSchema.parse(parsedStdout);
 }

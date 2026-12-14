@@ -1,3 +1,6 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+
 import { CommandFailure } from "../errors.js";
 import { actorHasCapability, readCapabilityManifest } from "../workspace/capabilities.js";
 import { contentHash, readWorkspaceFile, writeWorkspaceFile } from "../workspace/files.js";
@@ -8,9 +11,15 @@ export const SIMULATION_TURN_PROPOSAL_SCHEMA_VERSION = "novelfabric.swarm.turn-p
 export const SIMULATION_TURN_SCHEMA_VERSION = "novelfabric.simulation.turn.v1";
 export const SIMULATION_CONTEXT_SOURCE_EXCERPT_MAX_CHARS = 2_000;
 export const SIMULATION_CONTEXT_SOURCE_ANCHOR_MAX_ITEMS = 12;
+const SIMULATION_CONTEXT_RECENT_TURN_LIMIT = 8;
+const SIMULATION_CONTEXT_KNOWLEDGE_EVIDENCE_LIMIT = 6;
+const SIMULATION_CONTEXT_MEMORY_EVIDENCE_LIMIT = 6;
+const SIMULATION_CONTEXT_CARD_EVIDENCE_LIMIT_PER_ROOT = 4;
+const SIMULATION_CONTEXT_TIMELINE_EVIDENCE_LIMIT = 6;
 
 const SIMULATION_CREATE_CAPABILITY = "simulation.create";
 const SIMULATION_CONTEXT_PACK_CAPABILITY = "simulation.append_turn";
+const SIMULATION_CONTEXT_PACK_AS_AGENT_CAPABILITY_PREFIX = "simulation.context_pack_as_agent.";
 const SIMULATION_APPEND_TURN_CAPABILITY = "simulation.append_turn";
 const REPORT_RENDER_CAPABILITY = "report.render";
 
@@ -47,12 +56,28 @@ export type SimulationSession = {
   readonly turns: readonly SimulationSessionTurnRef[];
 };
 
+export type SimulationRoundAction = {
+  readonly kind: string;
+  readonly text: string;
+};
+
+export type SimulationRoundConsistencyCheck = {
+  readonly name: string;
+  readonly status: "PASS" | "WARN" | "BLOCK";
+  readonly summary: string;
+  readonly evidence: readonly string[];
+};
+
 export type SimulationTurnProposal = {
   readonly schemaVersion: typeof SIMULATION_TURN_PROPOSAL_SCHEMA_VERSION;
   readonly sessionId: string;
   readonly round: number;
   readonly agent: string;
   readonly stage: string;
+  readonly intent: string;
+  readonly reasoningSummary: string;
+  readonly actions: readonly SimulationRoundAction[];
+  readonly consistencyChecks: readonly SimulationRoundConsistencyCheck[];
   readonly summary: string;
   readonly action: {
     readonly kind: string;
@@ -70,6 +95,10 @@ export type SimulationTurn = {
   readonly sequence: number;
   readonly agent: string;
   readonly stage: string;
+  readonly intent: string;
+  readonly reasoningSummary: string;
+  readonly actions: readonly SimulationRoundAction[];
+  readonly consistencyChecks: readonly SimulationRoundConsistencyCheck[];
   readonly summary: string;
   readonly action: {
     readonly kind: string;
@@ -239,11 +268,31 @@ export async function buildSimulationContextPack(
   await requireAnyCapability(request.workspacePath, request.actor, [
     SIMULATION_CONTEXT_PACK_CAPABILITY
   ]);
-  const { session } = await readSessionFile(request.workspacePath, request.session);
+  const sessionRead = await readSessionFile(request.workspacePath, request.session);
+  const { session } = sessionRead;
   const agent = normalizeNonEmptySegment(request.agent, "agent");
+  await requireActorAgentContextPackAuthorization(
+    request.workspacePath,
+    request.actor,
+    safePathSegment(agent)
+  );
   const outputPath =
     request.outputPath ?? `simulation/context-packs/${session.id}/${safePathSegment(agent)}.json`;
   const anchorSource = await simulationAnchorSource(request.workspacePath, session);
+  const recentSessionEvidence = buildRecentSessionEvidence(sessionRead);
+  const [
+    knowledgeEvidence,
+    authorizedMemoryEvidence,
+    agentSoulEvidence,
+    cardEvidence,
+    timelineEvidence
+  ] = await Promise.all([
+    collectKnowledgeEvidence(request.workspacePath),
+    collectAuthorizedMemoryEvidence(request.workspacePath, agent),
+    collectAgentSoulEvidence(request.workspacePath, agent),
+    collectCardEvidence(request.workspacePath),
+    collectTimelineEvidence(request.workspacePath, session.timeline)
+  ]);
   const payload = {
     schemaVersion: SIMULATION_CONTEXT_PACK_SCHEMA_VERSION,
     session: {
@@ -253,10 +302,17 @@ export async function buildSimulationContextPack(
       status: session.status,
       roundOrder: session.roundOrder
     },
+    currentTimeline: session.timeline,
     agent,
     sourceExcerpt: anchorSource.excerpt,
     relevantEntities: normalizeRelevantEntities(request.relevantEntities ?? anchorSource.anchors),
-    latestTurns: session.turns.slice(-8),
+    recentSessionEvidence,
+    knowledgeEvidence,
+    authorizedMemoryEvidence,
+    agentSoulEvidence,
+    cardEvidence,
+    timelineEvidence,
+    latestTurns: session.turns.slice(-SIMULATION_CONTEXT_RECENT_TURN_LIMIT),
     instructions: [
       "Use this context pack as evidence for pi-agent semantic work.",
       "Write proposed outputs as workspace artifacts, then validate/apply through novelfabric CLI."
@@ -305,6 +361,230 @@ async function simulationAnchorSource(
   };
 }
 
+function buildRecentSessionEvidence(sessionRead: {
+  readonly session: SimulationSession;
+  readonly path: string;
+  readonly hash: string;
+}): {
+  readonly sessionManifest: {
+    readonly path: string;
+    readonly hash: string;
+    readonly turnCount: number;
+    readonly status: SimulationSession["status"];
+  };
+  readonly recentTurns: readonly SimulationSessionTurnRef[];
+} {
+  return {
+    sessionManifest: {
+      path: sessionRead.path,
+      hash: sessionRead.hash,
+      turnCount: sessionRead.session.turns.length,
+      status: sessionRead.session.status
+    },
+    recentTurns: sessionRead.session.turns.slice(-SIMULATION_CONTEXT_RECENT_TURN_LIMIT)
+  };
+}
+
+async function collectKnowledgeEvidence(
+  workspacePath: string
+): Promise<readonly ContextEvidenceItem[]> {
+  const knowledgePaths = await listWorkspaceFiles(workspacePath, "knowledge");
+  const candidatePaths =
+    knowledgePaths.length > 0
+      ? knowledgePaths.slice(0, SIMULATION_CONTEXT_KNOWLEDGE_EVIDENCE_LIMIT)
+      : ["project.md"];
+  return readEvidenceItems(workspacePath, candidatePaths);
+}
+
+async function collectAuthorizedMemoryEvidence(
+  workspacePath: string,
+  agent: string
+): Promise<readonly MemoryEvidenceItem[]> {
+  const authorizedRoots = ["memory/global", `memory/agents/${safePathSegment(agent)}`] as const;
+  const collectedPaths = (
+    await Promise.all(
+      authorizedRoots.map((root) =>
+        listWorkspaceFiles(workspacePath, root, SIMULATION_CONTEXT_MEMORY_EVIDENCE_LIMIT)
+      )
+    )
+  ).flat();
+  const uniquePaths = [...new Set(collectedPaths)].slice(
+    0,
+    SIMULATION_CONTEXT_MEMORY_EVIDENCE_LIMIT
+  );
+  const evidence = await readEvidenceItems(workspacePath, uniquePaths);
+  return evidence.map((item) => ({
+    ...item,
+    scope: item.path.startsWith("memory/global/") ? "global" : "agent"
+  }));
+}
+
+type ContextEvidenceItem = {
+  readonly path: string;
+  readonly hash: string;
+  readonly excerpt: string;
+};
+
+type MemoryEvidenceItem = ContextEvidenceItem & {
+  readonly scope: "global" | "agent";
+};
+
+type MissingContextEvidenceItem = {
+  readonly path: string;
+  readonly missing: true;
+};
+
+type AgentSoulEvidenceItem = ContextEvidenceItem | MissingContextEvidenceItem;
+
+async function collectAgentSoulEvidence(
+  workspacePath: string,
+  agent: string
+): Promise<AgentSoulEvidenceItem> {
+  const soulPath = `agents/${safePathSegment(agent)}/soul.md`;
+  const evidence = await readOptionalEvidenceItem(workspacePath, soulPath);
+  if (evidence !== null) return evidence;
+  return {
+    path: soulPath,
+    missing: true
+  };
+}
+
+async function collectCardEvidence(workspacePath: string): Promise<readonly ContextEvidenceItem[]> {
+  const cardRoots = ["cards/characters", "cards/rules", "cards/world"] as const;
+  const collectedPaths = (
+    await Promise.all(
+      cardRoots.map((root) =>
+        listWorkspaceFiles(workspacePath, root, SIMULATION_CONTEXT_CARD_EVIDENCE_LIMIT_PER_ROOT)
+      )
+    )
+  ).flat();
+  const uniquePaths = [...new Set(collectedPaths)];
+  return readEvidenceItems(workspacePath, uniquePaths);
+}
+
+async function collectTimelineEvidence(
+  workspacePath: string,
+  timeline: string
+): Promise<readonly ContextEvidenceItem[]> {
+  const timelineSegment = safePathSegment(timeline);
+  const candidatePaths = new Set<string>();
+  if (await workspaceRelativePathExists(workspacePath, "timeline/index.json")) {
+    candidatePaths.add("timeline/index.json");
+  }
+  for (const candidateFile of [
+    `timeline/branches/${timelineSegment}.json`,
+    `timeline/timepoints/${timelineSegment}.json`
+  ]) {
+    if (await workspaceRelativePathExists(workspacePath, candidateFile)) {
+      candidatePaths.add(candidateFile);
+    }
+  }
+  const nestedTimelinePaths = (
+    await Promise.all([
+      listWorkspaceFiles(
+        workspacePath,
+        `timeline/branches/${timelineSegment}`,
+        SIMULATION_CONTEXT_TIMELINE_EVIDENCE_LIMIT
+      ),
+      listWorkspaceFiles(
+        workspacePath,
+        `timeline/timepoints/${timelineSegment}`,
+        SIMULATION_CONTEXT_TIMELINE_EVIDENCE_LIMIT
+      )
+    ])
+  ).flat();
+  for (const nestedPath of nestedTimelinePaths) {
+    candidatePaths.add(nestedPath);
+  }
+  return readEvidenceItems(
+    workspacePath,
+    [...candidatePaths].slice(0, SIMULATION_CONTEXT_TIMELINE_EVIDENCE_LIMIT)
+  );
+}
+
+async function readEvidenceItems(
+  workspacePath: string,
+  paths: readonly string[]
+): Promise<readonly ContextEvidenceItem[]> {
+  const evidence = await Promise.all(
+    paths.map(async (evidencePath) => {
+      const read = await readWorkspaceFile({ workspacePath, path: evidencePath });
+      return {
+        path: read.path,
+        hash: read.hash,
+        excerpt: read.content.slice(0, SIMULATION_CONTEXT_SOURCE_EXCERPT_MAX_CHARS)
+      };
+    })
+  );
+  return evidence;
+}
+
+async function readOptionalEvidenceItem(
+  workspacePath: string,
+  evidencePath: string
+): Promise<ContextEvidenceItem | null> {
+  try {
+    const items = await readEvidenceItems(workspacePath, [evidencePath]);
+    return items[0] ?? null;
+  } catch (error) {
+    if (
+      isMissingPathError(error) ||
+      (error instanceof CommandFailure && error.code === "file_not_found")
+    ) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+async function workspaceRelativePathExists(
+  workspacePath: string,
+  relativePath: string
+): Promise<boolean> {
+  const absolutePath = path.join(workspacePath, ...relativePath.split("/"));
+  try {
+    await fs.access(absolutePath);
+    return true;
+  } catch (error) {
+    if (isMissingPathError(error)) return false;
+    throw error;
+  }
+}
+
+async function listWorkspaceFiles(
+  workspacePath: string,
+  relativeDir: string,
+  limit = Number.POSITIVE_INFINITY
+): Promise<readonly string[]> {
+  const absoluteDir = path.join(workspacePath, ...relativeDir.split("/"));
+  try {
+    const entries = await fs.readdir(absoluteDir, { withFileTypes: true });
+    const nestedPaths = await Promise.all(
+      entries
+        .filter((entry) => entry.name !== ".gitkeep")
+        .sort((left, right) => left.name.localeCompare(right.name, "zh-Hans-CN"))
+        .map(async (entry) => {
+          const entryRelativePath = `${relativeDir}/${entry.name}`;
+          if (entry.isDirectory()) {
+            return listWorkspaceFiles(workspacePath, entryRelativePath, limit);
+          }
+          if (entry.isFile()) {
+            return [entryRelativePath] as const;
+          }
+          return [] as const;
+        })
+    );
+    return nestedPaths.flat().slice(0, limit);
+  } catch (error) {
+    if (isMissingPathError(error)) return [];
+    throw error;
+  }
+}
+
+function isMissingPathError(error: unknown): error is NodeJS.ErrnoException {
+  return error instanceof Error && "code" in error && error.code === "ENOENT";
+}
+
 async function requireAnyCapability(
   workspacePath: string,
   actor: string,
@@ -315,6 +595,22 @@ async function requireAnyCapability(
   throw new CommandFailure(
     "capability_denied",
     `Actor '${actor}' does not have any required capability: ${capabilities.join(", ")}.`,
+    3
+  );
+}
+
+async function requireActorAgentContextPackAuthorization(
+  workspacePath: string,
+  actor: string,
+  agentPathSegment: string
+): Promise<void> {
+  if (safePathSegment(actor) === agentPathSegment) return;
+  const capability = `${SIMULATION_CONTEXT_PACK_AS_AGENT_CAPABILITY_PREFIX}${agentPathSegment}`;
+  const manifest = await readCapabilityManifest(workspacePath);
+  if (actorHasCapability(manifest, actor, capability)) return;
+  throw new CommandFailure(
+    "capability_denied",
+    `Actor '${actor}' cannot build a simulation context pack for agent '${agentPathSegment}' without explicit capability '${capability}'.`,
     3
   );
 }
@@ -345,6 +641,10 @@ export async function appendSimulationTurn(
     sequence,
     agent: proposal.agent,
     stage: proposal.stage,
+    intent: proposal.intent,
+    reasoningSummary: proposal.reasoningSummary,
+    actions: proposal.actions,
+    consistencyChecks: proposal.consistencyChecks,
     summary: proposal.summary,
     action: proposal.action,
     citations: proposal.citations,
@@ -497,6 +797,10 @@ export function parseTurnProposal(content: string, artifactPath: string): Simula
   const round = requiredPositiveInteger(parsed, "round", artifactPath);
   const agent = requiredString(parsed, "agent", artifactPath);
   const stage = requiredString(parsed, "stage", artifactPath);
+  const intent = requiredString(parsed, "intent", artifactPath);
+  const reasoningSummary = requiredString(parsed, "reasoningSummary", artifactPath);
+  const actions = requiredRoundActions(parsed, "actions", artifactPath);
+  const consistencyChecks = requiredConsistencyChecks(parsed, "consistencyChecks", artifactPath);
   const summary = requiredString(parsed, "summary", artifactPath);
   const action = requiredRecord(parsed, "action", artifactPath);
   const actionKind = requiredString(action, "kind", artifactPath);
@@ -510,6 +814,10 @@ export function parseTurnProposal(content: string, artifactPath: string): Simula
     round,
     agent,
     stage,
+    intent,
+    reasoningSummary,
+    actions,
+    consistencyChecks,
     summary,
     action: { kind: actionKind, text: actionText },
     citations,
@@ -719,6 +1027,67 @@ function optionalStringArray(
   );
 }
 
+function requiredRoundActions(
+  record: Record<string, unknown>,
+  key: string,
+  artifactPath: string
+): readonly SimulationRoundAction[] {
+  const value = record[key];
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new CommandFailure(
+      "invalid_artifact",
+      `Artifact '${artifactPath}' field '${key}' must be a non-empty action array.`
+    );
+  }
+  return value.map((item, index) => {
+    if (!isRecord(item)) {
+      throw new CommandFailure(
+        "invalid_artifact",
+        `Artifact '${artifactPath}' field '${key}[${index.toString()}]' must be an object.`
+      );
+    }
+    return {
+      kind: requiredString(item, "kind", artifactPath),
+      text: requiredString(item, "text", artifactPath)
+    };
+  });
+}
+
+function requiredConsistencyChecks(
+  record: Record<string, unknown>,
+  key: string,
+  artifactPath: string
+): readonly SimulationRoundConsistencyCheck[] {
+  const value = record[key];
+  if (!Array.isArray(value)) {
+    throw new CommandFailure(
+      "invalid_artifact",
+      `Artifact '${artifactPath}' field '${key}' must be an array.`
+    );
+  }
+  return value.map((item, index) => {
+    if (!isRecord(item)) {
+      throw new CommandFailure(
+        "invalid_artifact",
+        `Artifact '${artifactPath}' field '${key}[${index.toString()}]' must be an object.`
+      );
+    }
+    const status = requiredString(item, "status", artifactPath);
+    if (status !== "PASS" && status !== "WARN" && status !== "BLOCK") {
+      throw new CommandFailure(
+        "invalid_artifact",
+        `Artifact '${artifactPath}' field '${key}[${index.toString()}].status' must be PASS, WARN, or BLOCK.`
+      );
+    }
+    return {
+      name: requiredString(item, "name", artifactPath),
+      status,
+      summary: requiredString(item, "summary", artifactPath),
+      evidence: optionalStringArray(item, "evidence", artifactPath)
+    };
+  });
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -763,10 +1132,14 @@ function assertSafeIdentifier(value: string, label: string): void {
 
 function normalizeRelevantEntities(values: unknown): readonly string[] {
   if (!Array.isArray(values)) return [];
-  return [...new Set(values.filter((value): value is string => typeof value === "string").map((value) => value.trim()).filter((value) => value.length >= 2))].slice(
-    0,
-    SIMULATION_CONTEXT_SOURCE_ANCHOR_MAX_ITEMS
-  );
+  return [
+    ...new Set(
+      values
+        .filter((value): value is string => typeof value === "string")
+        .map((value) => value.trim())
+        .filter((value) => value.length >= 2)
+    )
+  ].slice(0, SIMULATION_CONTEXT_SOURCE_ANCHOR_MAX_ITEMS);
 }
 
 function sameStringArray(left: readonly string[], right: readonly string[]): boolean {

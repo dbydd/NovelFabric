@@ -113,7 +113,7 @@ Web control → bridge → NovelFabric runtime policy → pi SDK session → Nov
 Runtime requirements:
 
 - use NovelFabric-owned pi config paths under `~/.config/novelfabric/pi/` or `$XDG_CONFIG_HOME/novelfabric/pi/`;
-- load NovelFabric-approved extensions such as sandbox/path guard, permission gate, and CLI-only write tools;
+- use NovelFabric-approved runtime metadata/policy plus host-injected custom tools for sandbox/path guard, permission gate, and CLI-only write behavior; the current runtime root does not install executable extension packages;
 - default-deny unrestricted `bash`, raw `write`, raw `edit`, arbitrary network, and arbitrary path access for Web sessions;
 - show runtime policy, job/task state, evidence, validation errors, and audit paths in the UI.
 

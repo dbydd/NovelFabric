@@ -6,6 +6,8 @@ import { pathToFileURL } from "node:url";
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { defaultRuntimeSettings } from "../../src/runtime/config.js";
+
 type PiModelRolesModule = {
   readonly expectedAcceptanceModel: string;
   readonly expectedWorkflowModel: string;
@@ -120,6 +122,30 @@ describe("pi content acceptance model roles", () => {
     expect(() => roleModule.resolvePiModelRoles(settings, "settings.json")).toThrow(
       "testModelDefaults"
     );
+  });
+
+  it("accepts the materialized runtime skeleton after only replacing placeholder providers", () => {
+    const settings = defaultRuntimeSettings("main_agent");
+    const roles = roleModule.resolvePiModelRoles(
+      {
+        ...settings,
+        defaultProvider: "axonhub",
+        modelDefaults: {
+          ...settings.modelDefaults,
+          provider: "axonhub"
+        },
+        testModelDefaults: {
+          ...settings.testModelDefaults,
+          provider: "axonhub"
+        }
+      },
+      "settings.json"
+    );
+
+    expect(roles.workflowProvider).toBe("axonhub");
+    expect(roles.workflowModel).toBe("generic-writer");
+    expect(roles.acceptanceProvider).toBe("axonhub");
+    expect(roles.acceptanceModel).toBe("flash-vibe");
   });
 
   it("hard-fails instead of skipping when NovelFabric pi settings are missing", () => {

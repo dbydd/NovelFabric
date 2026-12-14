@@ -158,6 +158,32 @@ describe("knowledge, recall, and context-pack command registrations", () => {
     expect(validation.command).toBe("context-pack validate");
     expect(validation.data.valid).toBe(true);
   });
+
+  it("surfaces capability_denied when context-pack build lacks knowledge.query", async () => {
+    await fs.writeFile(
+      path.join(workspacePath, ".novelfabric", "capabilities.toml"),
+      '[main_agent]\nallow = ["project.manage", "files.write"]\n',
+      "utf8"
+    );
+
+    await expect(
+      runRegisteredCommand([
+        "context-pack",
+        "build",
+        "--workspace",
+        workspacePath,
+        "--actor",
+        "main_agent",
+        "--kind",
+        "role-turn",
+        "--query",
+        "星门城市 阿莉娅",
+        "--output",
+        "knowledge/context-packs/cli-deny-role-turn.json",
+        "--json"
+      ])
+    ).rejects.toMatchObject({ code: "capability_denied" });
+  });
 });
 
 async function runRegisteredCommand(args: readonly string[]): Promise<CliEnvelope> {

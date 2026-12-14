@@ -31,6 +31,40 @@ async function pathExists(pathValue: string): Promise<boolean> {
   }
 }
 
+function buildStructuredSwarmProposal(overrides?: {
+  readonly sessionId?: string;
+  readonly round?: number;
+  readonly agent?: string;
+  readonly stage?: string;
+}): Record<string, unknown> {
+  const sessionId = overrides?.sessionId ?? "session-a";
+  const round = overrides?.round ?? 1;
+  const agent = overrides?.agent ?? "characters";
+  const stage = overrides?.stage ?? "characters";
+  return {
+    schemaVersion: "novelfabric.swarm.turn-proposal.v1",
+    sessionId,
+    round,
+    agent,
+    stage,
+    intent: `${stage}-proposal`,
+    reasoningSummary: "Grounded next action based on the current round context.",
+    actions: [{ kind: "pi-agent-proposal", text: "Move toward the clock tower." }],
+    consistencyChecks: [
+      {
+        name: "grounding",
+        status: "PASS",
+        summary: "The proposed movement stays grounded in cited round context.",
+        evidence: []
+      }
+    ],
+    summary: "Characters propose a grounded next action.",
+    action: { kind: "pi-agent-proposal", text: "Move toward the clock tower." },
+    citations: [],
+    evidence: []
+  };
+}
+
 describe("NovelFabric web-safe SDK custom tools", () => {
   let workspacePath: string;
 
@@ -359,17 +393,7 @@ describe("NovelFabric web-safe SDK custom tools", () => {
       workspacePath,
       actor: "main_agent",
       path: "simulation/rounds/session-a/round-001/web-safe-swarm.json",
-      content: stableJson({
-        schemaVersion: "novelfabric.swarm.turn-proposal.v1",
-        sessionId: "session-a",
-        round: 1,
-        agent: "characters",
-        stage: "characters",
-        summary: "Characters propose a grounded next action.",
-        action: { kind: "pi-agent-proposal", text: "Move toward the clock tower." },
-        citations: [],
-        evidence: []
-      })
+      content: stableJson(buildStructuredSwarmProposal())
     });
     const tool = createValidateTool({ workspacePath, actor: "main_agent" });
 
@@ -971,17 +995,14 @@ describe("NovelFabric web-safe SDK custom tools", () => {
       workspacePath,
       actor: "main_agent",
       path: "simulation/rounds/web-safe-apply-session/round-001/proposals/characters.json",
-      content: stableJson({
-        schemaVersion: "novelfabric.swarm.turn-proposal.v1",
-        sessionId: "web-safe-apply-session",
-        round: 1,
-        agent: "characters",
-        stage: "characters",
-        summary: "Characters propose a grounded next action.",
-        action: { kind: "pi-agent-proposal", text: "Move toward the clock tower." },
-        citations: [],
-        evidence: []
-      })
+      content: stableJson(
+        buildStructuredSwarmProposal({
+          sessionId: "web-safe-apply-session",
+          round: 1,
+          agent: "characters",
+          stage: "characters"
+        })
+      )
     });
     const swarmResult = await tool.execute("tool-call-apply-swarm", {
       kind: "swarm-output",

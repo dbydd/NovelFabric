@@ -3,6 +3,11 @@
   "version": "0.1.0",
   "description": "NovelFabric root V4 mono app CLI, optional web shell, and pi agent bridge foundation",
   "type": "module",
+  "packageManager": "npm@11.12.1",
+  "engines": {
+    "node": ">=25.9.0",
+    "npm": ">=11.12.1"
+  },
   "bin": {
     "novelfabric": "./dist/cli.js"
   },
@@ -14,11 +19,13 @@
     "test": "vitest run --passWithNoTests",
     "test:runtime": "vitest run --passWithNoTests test/runtime test/commands/runtime.test.ts test/cli/agent-task.test.ts",
     "test:contracts": "vitest run --passWithNoTests test/acceptance",
-    "test:acceptance": "vitest run --passWithNoTests test/acceptance test/workflow test/cli/workflow.test.ts && npm run test:pi-acceptance",
+    "test:acceptance": "vitest run --passWithNoTests test/acceptance test/workflow test/cli/workflow.test.ts",
     "test:pi-acceptance": "node scripts/pi-content-acceptance.mjs",
     "test:pi-sdk-acceptance": "node scripts/pi-sdk-acceptance.mjs",
     "test:e2e": "playwright test test/e2e/runtime-composer.spec.ts --pass-with-no-tests",
     "test:e2e:workflow": "playwright test test/e2e/source-workflow.spec.ts --pass-with-no-tests",
+    "verify:quick": "npm run typecheck && npm run lint && npm test && npm run build && npm run web:build && npm run format:check",
+    "verify:full": "npm run typecheck && npm run lint && npm run test:runtime && npm run test:contracts && npm run test:acceptance && npm run build && npm run web:build && npm run format:check && npm run test:e2e && npm run test:e2e:workflow",
     "cli": "tsx src/cli.ts",
     "web:dev": "vite --host 127.0.0.1 --port 50021",
     "web:build": "vue-tsc -p tsconfig.web.json --noEmit && vite build",

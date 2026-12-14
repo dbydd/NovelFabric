@@ -171,7 +171,7 @@ async function loadNovelFabricPiRuntimeConfig() {
     parsed = JSON.parse(await fs.readFile(settingsPath, "utf8"));
   } catch (error) {
     fail(
-      `NovelFabric pi SDK acceptance requires ${settingsPath}. Run \`npm run cli -- runtime materialize --actor main_agent --json\`, then configure modelDefaults for generic-writer and SDK credentials. ${errorMessage(error)}`
+      `NovelFabric pi SDK acceptance requires ${settingsPath}. Run \`npm run cli -- runtime materialize --actor main_agent --json\` to seed the workflow/acceptance model-role skeleton, then replace placeholder provider values, keep modelDefaults on generic-writer, and add SDK credentials. ${errorMessage(error)}`
     );
   }
   let roles;

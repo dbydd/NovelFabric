@@ -6,7 +6,7 @@
 
 NovelFabric V4 是 **CLI-first 的文本工作区 harness**，同时 mono app 需要内嵌一个 **pi agent SDK runtime wrapper**。
 
-它不是 NovelFabric 自己实现的 OpenAI/Anthropic/provider backend。但 Web 端面向非技术用户，必须能在不暴露 bash 等危险能力的情况下运行 LLM-backed 任务。因此 mono app 应包装 pi agent SDK，并使用 NovelFabric 自己约定的配置路径、extension、工具策略、工作区护栏和审计。
+它不是 NovelFabric 自己实现的 OpenAI/Anthropic/provider backend。但 Web 端面向非技术用户，必须能在不暴露 bash 等危险能力的情况下运行 LLM-backed 任务。因此 mono app 应包装 pi agent SDK，并使用 NovelFabric 自己约定的配置路径、runtime extension metadata、宿主注入 custom tools、工具策略、工作区护栏和审计。
 
 ```text
 Web user / CLI user
@@ -22,11 +22,11 @@ NovelFabric 负责 workspace boundary：layout、CLI contract、context pack、v
 
 ## 2. 当前配套文档
 
-| 文档                                                  | 用途                                                                                          |
-| ----------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `v4-cli-command-contract.md`                          | 详细 CLI 命令面、JSON envelope、error codes、capability 名称、runtime commands、bridge 映射。 |
-| `v4-mono-frontend-plan.md` / `.zh.md`                    | 当前 Web shell 与 bridge 集成规则。                                                           |
-| `../research/frontend-reference-study.md`                | UI 与参考项目经验整理。                                                                       |
+| 文档                                                      | 用途                                                                                          |
+| --------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `v4-cli-command-contract.md`                              | 详细 CLI 命令面、JSON envelope、error codes、capability 名称、runtime commands、bridge 映射。 |
+| `v4-mono-frontend-plan.md` / `.zh.md`                     | 当前 Web shell 与 bridge 集成规则。                                                           |
+| `../research/frontend-reference-study.md`                 | UI 与参考项目经验整理。                                                                       |
 | 根目录 `AGENTS.md` 与 `archive/v4-mono-staging-agents.md` | 当前项目约束，以及在需要历史语境时参考的 staging 约束归档。                                   |
 
 早期提出 NovelFabric 自有 provider registry / general LLM backend 的文档已经移除或合并。不要把 `src/llm/provider.ts` 或 NovelFabric 自有 model/provider stack 重新引入为 V4 主线。
@@ -34,9 +34,9 @@ NovelFabric 负责 workspace boundary：layout、CLI contract、context pack、v
 ## 3. 不可违背的原则
 
 1. **CLI before Web** — 所有重要操作都必须先有 `novelfabric` CLI 形态，再暴露成 Web 控件。
-2. **Mono app wraps pi SDK** — Web 用户不应直接配置或操作 raw pi/bash；mono app 提供受控 pi SDK runtime，使用 NovelFabric config、extensions、tool allowlists 与 audit。
+2. **Mono app wraps pi SDK** — Web 用户不应直接配置或操作 raw pi/bash；mono app 提供受控 pi SDK runtime，使用 NovelFabric config、metadata-only runtime extension records、宿主注入 custom tools、tool allowlists 与 audit。
 3. **NovelFabric config owns the wrapped runtime** — mono app 必须把 NovelFabric session 的 pi runtime state/config 重定向到 `XDG_CONFIG_HOME/novelfabric` 或 `$HOME/.config/novelfabric`，不能静默依赖用户常规 global pi 环境。
-4. **No raw dangerous tools for nontechnical Web users** — Web 发起的 agent session 默认不得暴露 unrestricted `bash`、raw `write`、raw `edit`、任意网络或任意路径访问；使用调用 CLI primitives 的 NovelFabric custom tools/extensions。
+4. **No raw dangerous tools for nontechnical Web users** — Web 发起的 agent session 默认不得暴露 unrestricted `bash`、raw `write`、raw `edit`、任意网络或任意路径访问；使用 NovelFabric custom tools 或 metadata-backed policy records 调用 CLI primitives。
 5. **Files are truth** — Markdown / JSON / JSONL / TOML 工作区文件是事实源；graph、RAG index、report、job state 是可审计或可重建产物。
 6. **One write path** — 持久写入走 shared workspace services，包含 safe path、capability、protected path、conflict、atomic write、audit。
 7. **Skills before code branches** — 能表达为 agent instruction、skill、role profile、soul、capability rule 的行为，优先做成文本约束。
@@ -53,8 +53,8 @@ Mono app 可以且应该运行 LLM-backed tasks，但必须在以下 envelope �
 ```text
 NovelFabric runtime config root
   → bundled/approved pi settings
-  → NovelFabric pi extensions
-  → sandbox / permission gate / CLI-only write tools
+  → NovelFabric runtime extension metadata / policy records
+  → host-injected sandbox / permission gate / CLI-only write custom tools
   → pi AgentSession
   → task package + skills
   → validated proposals
@@ -87,7 +87,7 @@ workspace-local overlay 可放在：
 <workspace>/.pi/prompts/
 ```
 
-wrapped runtime 只有在用户显式 opt-in 或执行 documented import/migration 时，才可以读取用户 global pi auth/model 配置。NovelFabric-specific extensions 与 permission policy 应来自 NovelFabric config，而不是用户常规 pi agent setup。
+wrapped runtime 只有在用户显式 opt-in 或执行 documented import/migration 时，才可以读取用户 global pi auth/model 配置。NovelFabric-specific runtime metadata、host-injected tool policy 与 permissions 应来自 NovelFabric config，而不是用户常规 pi agent setup。
 
 ### 模型角色
 
@@ -98,9 +98,9 @@ NovelFabric runtime settings 需要有意区分 workflow 模型与验收模型�
 
 不要把 `flash-vibe` 用作默认产品 workflow 模型。硬 pi 测试在这些模型设置或凭据缺失时不得 skip；缺少 runtime 配置就是失败状态。
 
-### 必要 runtime extensions
+### runtime extension 元数据与宿主注入工具
 
-wrapped runtime 应支持 NovelFabric-provided pi extensions，例如：
+wrapped runtime 当前物化的是 NovelFabric-owned runtime extension metadata / policy records，覆盖能力例如：
 
 - sandbox / path guard；
 - permission gate；
@@ -111,7 +111,7 @@ wrapped runtime 应支持 NovelFabric-provided pi extensions，例如：
 - `novelfabric_apply_proposal`；
 - `novelfabric_report`。
 
-这些 extension 内部调用 `novelfabric` CLI/shared services，不做 ad hoc filesystem writes。
+这些 runtime root 记录是 metadata-only placeholders，不是已安装的可执行 extension packages。当前 Web-safe tool surface 由宿主 runtime 通过 NovelFabric custom tools 注入；SDK AgentSession 使用 `noExtensions: true`，不依赖 distributable extension packages。这些宿主注入工具内部调用 `novelfabric` CLI/shared services，不做 ad hoc filesystem writes。
 
 ### Tool policy
 
@@ -121,7 +121,7 @@ Web 发起的 session：
 - 只允许 workspace scope 内的 read/search tools；
 - mutation 通过 NovelFabric custom tools 或 CLI commands；
 - 每个 task 绑定 actor/capability；
-- 记录 session id、task id、allowed tools、extensions、artifacts、audit paths。
+- 记录 session id、task id、allowed tools、runtime metadata/tool policy profile、artifacts、audit paths。
 
 CLI power user 可以自行使用外部 pi/Hermes agent；但任何 durable NovelFabric project mutation 若要被视为有效 workspace state，仍必须经过 NovelFabric CLI primitives。
 
@@ -238,7 +238,7 @@ external-swarm compatibility
 ```text
 novelfabric context-pack / task create
   → NovelFabric pi SDK runtime wrapper
-  → pi AgentSession with NovelFabric config/extensions/skills
+  → pi AgentSession with NovelFabric config/metadata/skills plus host-injected custom tools
   → agent reads allowed workspace context
   → agent outputs structured proposal/result
   → novelfabric validate
@@ -312,7 +312,7 @@ novelfabric-timeline-branch-proposal
 ## 12. 实施阶段
 
 1. **CLI Contract And Test Freeze** — 保持命令契约最新；稳定现有 config/workspace/files/web 命令；新增或修改命令必须同步 service tests、CLI tests 与 QA contract 状态；确定性壳只能称为 harness 进展，不能称为 semantic business success。
-2. **Runtime Config / Extension Envelope** — 添加 `runtime doctor/config/materialize`，物化 NovelFabric-owned pi settings/extensions/skills/prompts，定义 Web-safe tool policy。
+2. **Runtime Config / Extension Envelope** — 添加 `runtime doctor/config/materialize`，物化 NovelFabric-owned pi settings、metadata-only runtime extension records、skills/prompts，定义 Web-safe tool policy 与宿主注入 custom tools。
 3. **Agent / Skill Materialization** — 物化默认 agents/skills，添加 agents/skills inspect/validate，扩展 capability 模板。
 4. **Import / Semantic Extraction CLI** — inbox、normalize、chunk、context-pack、validate；semantic extraction 由 pi skill 输出并由 CLI / downstream domain apply 消费。
 5. **Proposal / Apply Model** — cards、memory、simulation、reports、chapters 统一 proposal → validate → apply。

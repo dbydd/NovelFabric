@@ -928,7 +928,7 @@ async function loadPiWorkflowRuntime(): Promise<PiWorkflowRuntimeConfig> {
     if (error instanceof CommandFailure) throw error;
     throw new CommandFailure(
       "pi_runtime_not_configured",
-      `NovelFabric pi runtime settings are required at '${paths.settingsPath}'. Run 'novelfabric runtime materialize' and configure modelDefaults for generic-writer.`,
+      `NovelFabric pi runtime settings are required at '${paths.settingsPath}'. Run 'novelfabric runtime materialize' to seed the workflow/acceptance model-role skeleton, then replace placeholder provider values and add credentials.`,
       2
     );
   }
@@ -1043,7 +1043,7 @@ async function runPiEngineUntilSchemaValid(request: {
   let lastIssue = "pi runtime did not return valid output.";
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     const pi = await runSinglePiEngineAttempt(request);
-    const output = parsePiTaskOutput(pi.outputText);
+    const output = parsePiTaskOutput(pi.outputText, request.outputSchema);
     const outputIssues: AgentTaskValidationIssue[] = [];
     validateAgentTaskOutputContent(output, request.outputSchema, request.resultPath, outputIssues);
     const blockingOutputIssue = outputIssues.find((issue) => issue.severity === "error");
@@ -1161,16 +1161,28 @@ function writePiPromptFile(taskId: string, prompt: string): string {
   return promptPath;
 }
 
-function parsePiTaskOutput(outputText: string): AgentTaskOutput {
-  const jsonText = extractFirstJsonObject(outputText);
-  if (jsonText !== undefined) {
-    const parsed = parseJsonFile(jsonText, "pi stdout");
+function parsePiTaskOutput(outputText: string, outputSchema: JsonValue): AgentTaskOutput {
+  const parsedCandidates = extractJsonObjectCandidates(outputText)
+    .map((jsonText) => tryParseJsonValue(jsonText))
+    .filter((parsed): parsed is JsonValue => parsed !== undefined);
+  for (const parsed of parsedCandidates) {
+    if (validateJsonSchemaValue(parsed, outputSchema, "output").length > 0) continue;
     return {
       kind: "novelfabric.agent.task.output",
       version: 1,
       format: "json",
       rawText: outputText,
       parsedJson: parsed
+    };
+  }
+  const firstParsedCandidate = parsedCandidates[0];
+  if (firstParsedCandidate !== undefined) {
+    return {
+      kind: "novelfabric.agent.task.output",
+      version: 1,
+      format: "json",
+      rawText: outputText,
+      parsedJson: firstParsedCandidate
     };
   }
   return {
@@ -1181,13 +1193,13 @@ function parsePiTaskOutput(outputText: string): AgentTaskOutput {
   };
 }
 
-function extractFirstJsonObject(text: string): string | undefined {
-  const start = text.indexOf("{");
-  if (start < 0) return undefined;
+function extractJsonObjectCandidates(text: string): readonly string[] {
+  const candidates: string[] = [];
   let depth = 0;
   let inString = false;
   let escaped = false;
-  for (let index = start; index < text.length; index += 1) {
+  let start = -1;
+  for (let index = 0; index < text.length; index += 1) {
     const char = text[index];
     if (escaped) {
       escaped = false;
@@ -1202,13 +1214,27 @@ function extractFirstJsonObject(text: string): string | undefined {
       continue;
     }
     if (inString) continue;
-    if (char === "{") depth += 1;
-    if (char === "}") {
-      depth -= 1;
-      if (depth === 0) return text.slice(start, index + 1);
+    if (char === "{") {
+      if (depth === 0) start = index;
+      depth += 1;
+      continue;
+    }
+    if (char !== "}" || depth === 0) continue;
+    depth -= 1;
+    if (depth === 0 && start >= 0) {
+      candidates.push(text.slice(start, index + 1));
+      start = -1;
     }
   }
-  return undefined;
+  return candidates;
+}
+
+function tryParseJsonValue(content: string): JsonValue | undefined {
+  try {
+    return JSON.parse(content) as JsonValue;
+  } catch {
+    return undefined;
+  }
 }
 
 function modelDefaultsFromSettings(value: unknown):

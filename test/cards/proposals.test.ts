@@ -13,7 +13,7 @@ import {
 } from "../../src/cards/proposals.js";
 import type { CommandFailure } from "../../src/errors.js";
 import { buildContextPack } from "../../src/knowledge/index.js";
-import { writeWorkspaceFile } from "../../src/workspace/files.js";
+import { readWorkspaceFile, writeWorkspaceFile } from "../../src/workspace/files.js";
 
 const VALID_FIXTURE = path.resolve(import.meta.dirname, "../../fixtures/workspaces/valid-basic");
 
@@ -28,7 +28,12 @@ describe("card proposal services", () => {
       "# Chapter One\n\n阿莉娅抵达星门雨城，发现钟楼规则。\n",
       "utf8"
     );
-    await writeCapabilities(workspacePath, ["project.manage", "cards.propose", "cards.apply"]);
+    await writeCapabilities(workspacePath, [
+      "project.manage",
+      "cards.propose",
+      "cards.apply",
+      "knowledge.query"
+    ]);
   });
 
   afterEach(async () => {
@@ -93,6 +98,7 @@ describe("card proposal services", () => {
         "# 阿莉娅\n\n## Source Anchors\n- 阿莉娅抵达星门雨城\n\n## Citations\n- imports/source/chapter-one.md:1-2\n\n阿莉娅是进入星门雨城的核心行动者。\n"
     });
     expect(proposal.cardCount).toBe(1);
+    expect(proposal.cardPaths).toEqual(["cards/characters/阿莉娅.md"]);
 
     const validation = await validateCardProposal({
       workspacePath,
@@ -111,6 +117,99 @@ describe("card proposal services", () => {
     const character = await readCard({ workspacePath, path: "cards/characters/阿莉娅.md" });
     expect(character.content).toContain("阿莉娅抵达星门雨城");
     expect(character.content).not.toContain("Source Card");
+  });
+
+  it("emits a scaffold shell when no explicit card content is supplied", async () => {
+    const proposal = await proposeCards({
+      workspacePath,
+      actor: "main_agent",
+      citations: ["imports/source/chapter-one.md"],
+      kind: "world",
+      title: "雨城边界",
+      targetPath: "cards/world/rain-city-boundary.md"
+    });
+
+    expect(proposal.cardCount).toBe(1);
+    const read = await readWorkspaceFile({ workspacePath, path: proposal.proposalPath });
+    const artifact = JSON.parse(read.content) as {
+      cards: {
+        content: string;
+      }[];
+    };
+
+    expect(artifact.cards).toHaveLength(1);
+    expect(artifact.cards[0]?.content).toContain("- status: proposal-shell");
+    expect(artifact.cards[0]?.content).toContain("- semantic_owner: agent-or-user-followup");
+    expect(artifact.cards[0]?.content).toContain("## Proposed Semantic Fill");
+    expect(artifact.cards[0]?.content).toContain("scaffold shell, not a semantic closeout card");
+    expect(artifact.cards[0]?.content).not.toContain("Source Card");
+  });
+
+  it("derives multiple substantive cards from import-source context packs on the workflow path", async () => {
+    const pack = await buildContextPack({
+      workspacePath,
+      actor: "main_agent",
+      kind: "import-source",
+      query: "阿莉娅 星门雨城 钟楼规则",
+      agent: "main_agent",
+      session: "cards-substantive",
+      outputPath: "simulation/context-packs/cards-substantive.json"
+    });
+
+    const proposal = await proposeCards({
+      workspacePath,
+      actor: "main_agent",
+      contextPackPath: pack.outputPath
+    });
+
+    expect(proposal.cardCount).toBeGreaterThanOrEqual(2);
+    expect(proposal.cardPaths).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("cards/world/"),
+        expect.stringContaining("cards/characters/")
+      ])
+    );
+
+    const validation = await validateCardProposal({
+      workspacePath,
+      proposalPath: proposal.proposalPath
+    });
+    expect(validation.valid).toBe(true);
+    expect(validation.cardCount).toBe(proposal.cardCount);
+
+    const artifactRead = await readWorkspaceFile({ workspacePath, path: proposal.proposalPath });
+    const artifact = JSON.parse(artifactRead.content) as {
+      cards: {
+        kind: string;
+        targetPath: string;
+        content: string;
+      }[];
+    };
+    expect(artifact.cards.some((card) => card.kind === "world")).toBe(true);
+    expect(artifact.cards.some((card) => card.kind === "character")).toBe(true);
+    for (const card of artifact.cards) {
+      expect(card.content).toContain("status: substantive-closeout-evidence");
+      expect(card.content).toContain("## Citations");
+      expect(card.content).toContain("## Provenance");
+      expect(card.content).not.toContain("proposal-shell");
+    }
+
+    const applied = await applyCardProposal({
+      workspacePath,
+      proposalPath: proposal.proposalPath,
+      actor: "main_agent"
+    });
+    expect(applied.appliedCount).toBe(proposal.cardCount);
+    expect(applied.applied.map((item) => item.path)).toEqual(
+      expect.arrayContaining([...proposal.cardPaths])
+    );
+
+    const worldPath = proposal.cardPaths.find((cardPath) => cardPath.startsWith("cards/world/"));
+    if (worldPath === undefined) throw new Error("Expected derived world card path.");
+    const worldCard = await readCard({ workspacePath, path: worldPath });
+    expect(worldCard.content).toContain("substantive-closeout-evidence");
+    expect(worldCard.content).toContain("阿莉娅抵达星门雨城");
+    expect(worldCard.content).toContain("sha256:");
   });
 
   it("requires cards.propose instead of project.manage for proposals", async () => {
@@ -232,7 +331,6 @@ describe("card proposal services", () => {
     ).rejects.toMatchObject({ code: "invalid_card_proposal" } satisfies Partial<CommandFailure>);
   });
 });
-
 
 async function writeCapabilities(
   workspacePath: string,

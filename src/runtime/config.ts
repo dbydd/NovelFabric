@@ -35,6 +35,9 @@ export type RuntimeSettings = JsonObject & {
   readonly policyProfile: "web-safe";
   readonly allowGlobalPiConfig: false;
   readonly modelsFile?: string;
+  readonly defaultProvider?: string;
+  readonly defaultModel?: string;
+  readonly defaultThinkingLevel?: RuntimeThinkingLevel;
   readonly modelDefaults?: RuntimeModelDefaults;
   readonly testModelDefaults?: RuntimeModelDefaults;
   readonly directories: {
@@ -104,6 +107,17 @@ export type RuntimeMaterializeResult = {
   readonly createdDirectories: readonly string[];
   readonly writtenFiles: readonly string[];
   readonly existingFiles: readonly string[];
+  readonly roleSkeletonTemplate: {
+    readonly workflow: RuntimeModelDefaults;
+    readonly acceptance: RuntimeModelDefaults;
+  };
+  readonly initializationState: {
+    readonly settingsMaterialized: boolean;
+    readonly roleSkeletonSeeded: boolean;
+    readonly providerCredentialsRequired: true;
+    readonly metadataOnlyExtensions: true;
+  };
+  readonly nextSteps: readonly string[];
 };
 
 export type RuntimeFileStatus = JsonObject & {
@@ -134,6 +148,10 @@ export type RuntimeDoctorResult = RuntimeInspectResult & {
 };
 
 const WEB_SAFE_POLICY_PROFILE: RuntimePolicyProfile = "web-safe";
+const DEFAULT_RUNTIME_PROVIDER_PLACEHOLDER = "replace-with-provider";
+const DEFAULT_RUNTIME_WORKFLOW_MODEL = "generic-writer";
+const DEFAULT_RUNTIME_ACCEPTANCE_MODEL = "flash-vibe";
+const DEFAULT_RUNTIME_THINKING_LEVEL: RuntimeThinkingLevel = "medium";
 
 export const runtimeExtensionDefaults = [
   {
@@ -206,6 +224,7 @@ export function resolveRuntimeConfigPaths(environment: Environment): RuntimeConf
 }
 
 export function defaultRuntimeSettings(actor: string): RuntimeSettings {
+  const roleSkeleton = defaultRuntimeRoleSkeleton();
   return {
     schemaVersion: "novelfabric.pi.runtime.settings.v1",
     runtime: "pi-agent-sdk",
@@ -213,6 +232,11 @@ export function defaultRuntimeSettings(actor: string): RuntimeSettings {
     actor,
     policyProfile: WEB_SAFE_POLICY_PROFILE,
     allowGlobalPiConfig: false,
+    defaultProvider: roleSkeleton.workflow.provider,
+    defaultModel: roleSkeleton.workflow.model,
+    defaultThinkingLevel: roleSkeleton.workflow.thinking,
+    modelDefaults: roleSkeleton.workflow,
+    testModelDefaults: roleSkeleton.acceptance,
     directories: {
       extensions: "extensions",
       skills: "skills",
@@ -222,8 +246,29 @@ export function defaultRuntimeSettings(actor: string): RuntimeSettings {
     notes: [
       "This file configures the NovelFabric-wrapped pi SDK runtime envelope.",
       "It does not define a NovelFabric-owned LLM provider backend.",
+      "runtime materialize seeds a workflow/acceptance model-role skeleton only; replace placeholder provider values and add credentials separately.",
       "Web-safe sessions must use NovelFabric extensions/tools instead of raw bash/write/edit."
     ]
+  };
+}
+
+export function defaultRuntimeRoleSkeleton(): {
+  readonly workflow: RuntimeModelDefaults;
+  readonly acceptance: RuntimeModelDefaults;
+} {
+  return {
+    workflow: {
+      provider: DEFAULT_RUNTIME_PROVIDER_PLACEHOLDER,
+      model: DEFAULT_RUNTIME_WORKFLOW_MODEL,
+      thinking: DEFAULT_RUNTIME_THINKING_LEVEL,
+      purpose: "production"
+    },
+    acceptance: {
+      provider: DEFAULT_RUNTIME_PROVIDER_PLACEHOLDER,
+      model: DEFAULT_RUNTIME_ACCEPTANCE_MODEL,
+      thinking: DEFAULT_RUNTIME_THINKING_LEVEL,
+      purpose: "testing"
+    }
   };
 }
 
@@ -302,6 +347,7 @@ export async function materializeRuntimeConfig(
   const createdDirectories = await ensureRuntimeDirectories(paths);
   const writtenFiles: string[] = [];
   const existingFiles: string[] = [];
+  const roleSkeletonTemplate = defaultRuntimeRoleSkeleton();
 
   await writeJsonFileIfMissing(paths.settingsPath, defaultRuntimeSettings(request.actor), {
     writtenFiles,
@@ -329,7 +375,19 @@ export async function materializeRuntimeConfig(
     actor: request.actor,
     createdDirectories,
     writtenFiles,
-    existingFiles
+    existingFiles,
+    roleSkeletonTemplate,
+    initializationState: {
+      settingsMaterialized: writtenFiles.includes(paths.settingsPath),
+      roleSkeletonSeeded: writtenFiles.includes(paths.settingsPath),
+      providerCredentialsRequired: true,
+      metadataOnlyExtensions: true
+    },
+    nextSteps: [
+      "Replace placeholder provider values in settings.json and add the corresponding credentials outside the repository.",
+      "Keep workflow modelDefaults on generic-writer and testModelDefaults on flash-vibe.",
+      "Metadata-only runtime extension records are placeholders; active Web-safe tools remain NovelFabric host-injected adapters."
+    ]
   };
 }
 
@@ -506,6 +564,10 @@ function isRuntimeSettingsFile(value: JsonObject): boolean {
     value["policyProfile"] === WEB_SAFE_POLICY_PROFILE &&
     value["allowGlobalPiConfig"] === false &&
     (value["modelsFile"] === undefined || typeof value["modelsFile"] === "string") &&
+    (value["defaultProvider"] === undefined || typeof value["defaultProvider"] === "string") &&
+    (value["defaultModel"] === undefined || typeof value["defaultModel"] === "string") &&
+    (value["defaultThinkingLevel"] === undefined ||
+      isThinkingLevel(value["defaultThinkingLevel"])) &&
     (modelDefaults === undefined || isRuntimeModelDefaults(modelDefaults)) &&
     (testModelDefaults === undefined || isRuntimeModelDefaults(testModelDefaults))
   );

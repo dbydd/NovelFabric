@@ -19,6 +19,11 @@ import {
 } from "../../src/web/bridge-plugin.js";
 import { readWorkspaceFile, writeWorkspaceFile } from "../../src/workspace/files.js";
 
+const EXTERNAL_SWARM_FIXTURE_DIR = path.resolve(
+  import.meta.dirname,
+  "../../fixtures/external-swarm"
+);
+
 type BridgeEnvelope =
   | { readonly ok: true; readonly data: BridgeRuntimePrepareData }
   | { readonly ok: false; readonly error: { readonly code: string; readonly message: string } };
@@ -58,39 +63,41 @@ describe("external swarm REST adapter", () => {
   it("POST returns the frozen external swarm response shape and preserves client_request_id idempotency", async () => {
     const workspacePath = await tempExternalSwarmWorkspace("main_agent");
     configureBridge({ workspacePath, actor: "main_agent" });
-    const request = externalSwarmRequest();
+    const request = await loadExternalSwarmFixture<Record<string, unknown>>(
+      "hermes-market-impact.request.json"
+    );
+    const expected = await loadExternalSwarmFixture<Record<string, unknown>>(
+      "hermes-market-impact.response.json"
+    );
 
     const first = await postExternalSwarm(request);
     expect(first.status).toBe(200);
     expect(isRecord(first.body)).toBe(true);
     if (!isRecord(first.body)) throw new Error("Expected external swarm response object.");
     expect(first.body["ok"]).toBeUndefined();
-    expect(first.body["inference_id"]).toEqual(
-      expect.stringMatching(/^external-caller-stable-id-/u)
-    );
+    expect(first.body).toEqual(expected);
+    expect(first.body["inference_id"]).toBe(expected["inference_id"]);
     expect(first.body["project_slug"]).toBe("external-market-impact");
-    expect(first.body["session_id"]).toEqual(expect.stringMatching(/^external-caller-stable-id-/u));
+    expect(first.body["session_id"]).toBe(expected["session_id"]);
     expect(first.body["domain"]).toBe("market-impact");
     expect(first.body["title"]).toBe("Hermes market-impact fixture");
     expect(first.body["rounds_completed"]).toBe(1);
     expect(first.body["item_count"]).toBe(1);
     expect(isRecord(first.body["artifact_paths"])).toBe(true);
     const artifactPaths = requireRecord(first.body["artifact_paths"]);
-    expect(artifactPaths["manifest"]).toEqual(
-      expect.stringContaining("projects/external-market-impact/external/inferences/")
+    expect(artifactPaths["manifest"]).toBe(requireRecord(expected["artifact_paths"])["manifest"]);
+    expect(artifactPaths["report"]).toBe(requireRecord(expected["artifact_paths"])["report"]);
+    expect(artifactPaths["session"]).toBe(requireRecord(expected["artifact_paths"])["session"]);
+    expect(artifactPaths["context"]).toBe(requireRecord(expected["artifact_paths"])["context"]);
+    expect(artifactPaths["input_items"]).toEqual(
+      requireRecord(expected["artifact_paths"])["input_items"]
     );
-    expect(artifactPaths["report"]).toEqual(
-      expect.stringContaining("projects/external-market-impact/external/reports/")
+    expect(artifactPaths["swarm_rounds"]).toEqual(
+      requireRecord(expected["artifact_paths"])["swarm_rounds"]
     );
-    expect(Array.isArray(artifactPaths["input_items"])).toBe(true);
-    expect(artifactPaths["session"]).toEqual(
-      expect.stringContaining("projects/external-market-impact/simulation/sessions/")
+    expect(artifactPaths["role_reasoning"]).toEqual(
+      requireRecord(expected["artifact_paths"])["role_reasoning"]
     );
-    expect(Array.isArray(artifactPaths["swarm_rounds"])).toBe(true);
-    expect(artifactPaths["context"]).toEqual(
-      expect.stringContaining("projects/external-market-impact/external/context/")
-    );
-    expect(Array.isArray(artifactPaths["role_reasoning"])).toBe(true);
     expect(isRecord(first.body["context_requirements"])).toBe(true);
     const contextRequirements = requireRecord(first.body["context_requirements"]);
     expect(contextRequirements["is_ready"]).toBe(true);
@@ -106,7 +113,9 @@ describe("external swarm REST adapter", () => {
   it("GET returns the persisted external swarm inference shape", async () => {
     const workspacePath = await tempExternalSwarmWorkspace("main_agent");
     configureBridge({ workspacePath, actor: "main_agent" });
-    const created = await postExternalSwarm(externalSwarmRequest());
+    const created = await postExternalSwarm(
+      await loadExternalSwarmFixture<Record<string, unknown>>("hermes-market-impact.request.json")
+    );
     const inferenceId = String(requireRecord(created.body)["inference_id"]);
 
     const fetched = await getExternalSwarm(inferenceId);
@@ -118,7 +127,9 @@ describe("external swarm REST adapter", () => {
     const workspacePath = await tempExternalSwarmWorkspace("role_agent");
     configureBridge({ workspacePath, actor: "role_agent" });
 
-    const response = await postExternalSwarm(externalSwarmRequest());
+    const response = await postExternalSwarm(
+      await loadExternalSwarmFixture<Record<string, unknown>>("hermes-market-impact.request.json")
+    );
     expect(response.status).toBe(403);
     expect(isRecord(response.body)).toBe(true);
     const body = requireRecord(response.body);
@@ -130,7 +141,12 @@ describe("external swarm REST adapter", () => {
     const workspacePath = await tempExternalSwarmWorkspace("main_agent");
     configureBridge({ workspacePath, actor: "main_agent" });
 
-    const response = await postExternalSwarm({ ...externalSwarmRequest(), items: [] });
+    const response = await postExternalSwarm({
+      ...(await loadExternalSwarmFixture<Record<string, unknown>>(
+        "hermes-market-impact.request.json"
+      )),
+      items: []
+    });
     expect(response.status).toBe(400);
     const body = requireRecord(response.body);
     expect(body["ok"]).toBeUndefined();
@@ -185,11 +201,8 @@ describe("external swarm MCP adapter", () => {
     const tools = result["tools"];
     expect(Array.isArray(tools)).toBe(true);
     if (!Array.isArray(tools)) throw new Error("Expected MCP tools array.");
-    expect(tools.map((tool) => requireRecord(tool)["name"])).toEqual([
-      "external_swarm_infer",
-      "external_swarm_require_context",
-      "external_swarm_get"
-    ]);
+    const expected = await loadExternalSwarmFixture<{ tools: string[] }>("mcp-tools-list.json");
+    expect(tools.map((tool) => requireRecord(tool)["name"])).toEqual(expected.tools);
     const inferTool = requireRecord(tools[0]);
     const inputSchema = requireRecord(inferTool["inputSchema"]);
     const properties = requireRecord(inputSchema["properties"]);
@@ -204,21 +217,28 @@ describe("external swarm MCP adapter", () => {
       jsonrpc: "2.0",
       id: "infer-1",
       method: "tools/call",
-      params: { name: "external_swarm_infer", arguments: externalSwarmRequest() }
+      params: {
+        name: "external_swarm_infer",
+        arguments: await loadExternalSwarmFixture<Record<string, unknown>>(
+          "hermes-market-impact.request.json"
+        )
+      }
     });
 
     expect(response.status).toBe(200);
     const result = requireRecord(requireRecord(response.body)["result"]);
     assertMcpStructuredResult(result);
     const structured = requireRecord(result["structuredContent"]);
-    expect(structured["inference_id"]).toEqual(
-      expect.stringMatching(/^external-caller-stable-id-/u)
+    const expected = await loadExternalSwarmFixture<Record<string, unknown>>(
+      "hermes-market-impact.response.json"
     );
+    expect(structured).toEqual(expected);
+    expect(structured["inference_id"]).toBe(expected["inference_id"]);
     expect(structured["project_slug"]).toBe("external-market-impact");
     expect(structured["domain"]).toBe("market-impact");
     expect(structured["title"]).toBe("Hermes market-impact fixture");
-    expect(requireRecord(structured["artifact_paths"])["context"]).toEqual(
-      expect.stringContaining("projects/external-market-impact/external/context/")
+    expect(requireRecord(structured["artifact_paths"])["context"]).toBe(
+      requireRecord(expected["artifact_paths"])["context"]
     );
     expect(Array.isArray(structured["role_reasoning"])).toBe(true);
     const text = requireRecord((result["content"] as readonly unknown[])[0])["text"];
@@ -233,7 +253,12 @@ describe("external swarm MCP adapter", () => {
       jsonrpc: "2.0",
       id: "infer-then-get",
       method: "tools/call",
-      params: { name: "external_swarm_infer", arguments: externalSwarmRequest() }
+      params: {
+        name: "external_swarm_infer",
+        arguments: await loadExternalSwarmFixture<Record<string, unknown>>(
+          "hermes-market-impact.request.json"
+        )
+      }
     });
     const inferenceId = String(
       requireRecord(requireRecord(requireRecord(created.body)["result"])["structuredContent"])[
@@ -260,8 +285,9 @@ describe("external swarm MCP adapter", () => {
   it("tools/call external_swarm_require_context returns missing context requirements", async () => {
     const workspacePath = await tempExternalSwarmWorkspace("main_agent");
     configureBridge({ workspacePath, actor: "main_agent" });
-    const underspecified = { ...externalSwarmRequest() };
-    delete underspecified["context"];
+    const underspecified = await loadExternalSwarmFixture<Record<string, unknown>>(
+      "hermes-market-impact.require-context.json"
+    );
 
     const response = await postMcp({
       jsonrpc: "2.0",
@@ -303,7 +329,15 @@ describe("external swarm MCP adapter", () => {
       jsonrpc: "2.0",
       id: "bad-args",
       method: "tools/call",
-      params: { name: "external_swarm_infer", arguments: { ...externalSwarmRequest(), items: [] } }
+      params: {
+        name: "external_swarm_infer",
+        arguments: {
+          ...(await loadExternalSwarmFixture<Record<string, unknown>>(
+            "hermes-market-impact.request.json"
+          )),
+          items: []
+        }
+      }
     });
 
     expect(response.status).toBe(200);
@@ -320,7 +354,12 @@ describe("external swarm MCP adapter", () => {
       jsonrpc: "2.0",
       id: "denied",
       method: "tools/call",
-      params: { name: "external_swarm_infer", arguments: externalSwarmRequest() }
+      params: {
+        name: "external_swarm_infer",
+        arguments: await loadExternalSwarmFixture<Record<string, unknown>>(
+          "hermes-market-impact.request.json"
+        )
+      }
     });
 
     expect(response.status).toBe(200);
@@ -2059,40 +2098,10 @@ function fixtureWorkspace(): string {
   return path.resolve(import.meta.dirname, "../../fixtures/workspaces/valid-basic");
 }
 
-function externalSwarmRequest(): Record<string, unknown> {
-  return {
-    client_request_id: "caller-stable-id",
-    domain: "market-impact",
-    title: "Hermes market-impact fixture",
-    summary: "Infer plausible effects from a caller-provided market signal.",
-    items: [
-      {
-        id: "signal-001",
-        title: "Factory outage signal",
-        content:
-          "A supplier reported a temporary factory outage that may affect Example Corp deliveries.",
-        published_at: "2026-06-01T12:00:00Z",
-        source: "Hermes fixture",
-        metadata: { symbol: "EXM" }
-      }
-    ],
-    questions: ["Which impacts are plausible?", "What should be monitored next?"],
-    context: {
-      entity_cards: [
-        {
-          id: "entity-example-corp",
-          kind: "company",
-          name: "Example Corp",
-          summary: "A caller-provided company card for the affected entity.",
-          evidence: ["signal-001"]
-        }
-      ],
-      background: "Caller-provided context says Example Corp depends on this supplier.",
-      worldview: "Supply disruptions can affect delivery timing and risk sentiment.",
-      research_notes: ["Treat single-source claims as uncertain until corroborated."]
-    },
-    rounds: 1
-  };
+async function loadExternalSwarmFixture<T>(fileName: string): Promise<T> {
+  return JSON.parse(
+    await fs.readFile(path.join(EXTERNAL_SWARM_FIXTURE_DIR, fileName), "utf8")
+  ) as T;
 }
 
 async function tempExternalSwarmWorkspace(actor: "main_agent" | "role_agent"): Promise<string> {

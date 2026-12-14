@@ -53,4 +53,5 @@ For optional Web/layout changes, also run the Web-specific dry-run/smoke command
 - The Hermes profile HOME points at `~/.hermes/profiles/hermes-coding/home`; Cargo/Playwright should be run with `HOME=/Users/dbydd` or explicit cache paths to avoid broken profile-local cargo registry and missing Playwright browser cache.
 - `/opt/homebrew/opt/rustup/bin/cargo` wrapper returns permission errors in this session; use `/opt/homebrew/bin/cargo` with explicit `RUSTC=/opt/homebrew/bin/rustc` and `RUSTDOC=/opt/homebrew/bin/rustdoc`.
 - NovelFabric pi runtime config is expected under NovelFabric-owned paths such as `~/.config/novelfabric/pi/` or `$XDG_CONFIG_HOME/novelfabric/pi/`.
+- `runtime materialize` now seeds the NovelFabric-owned runtime envelope with a minimal model-role skeleton: workflow `generic-writer`, acceptance `flash-vibe`, placeholder provider values only, and metadata-only extension records.
 - `npm run test:pi-acceptance` is a hard gate and must fail rather than skip when model config or credentials are missing.

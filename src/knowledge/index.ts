@@ -1,4 +1,5 @@
 import { CommandFailure } from "../errors.js";
+import { readCapabilityManifest, requireCapability } from "../workspace/capabilities.js";
 import {
   contentHash,
   globWorkspaceFiles,
@@ -251,6 +252,8 @@ type KnowledgeGraphEpisodesArtifact = {
 };
 
 const SOURCE_SINGLE_PATHS = ["project.md", "project.json", "AGENTS.md"] as const;
+const KNOWLEDGE_REBUILD_CAPABILITY = "knowledge.rebuild";
+const KNOWLEDGE_QUERY_CAPABILITY = "knowledge.query";
 const SOURCE_DIRECTORIES = [
   "agents",
   "cards",
@@ -330,6 +333,8 @@ export async function listKnowledgeSources(
 export async function rebuildKnowledgeIndex(
   request: KnowledgeRebuildRequest
 ): Promise<KnowledgeRebuildResult> {
+  const capabilityManifest = await readCapabilityManifest(request.workspacePath);
+  requireCapability(capabilityManifest, request.actor, KNOWLEDGE_REBUILD_CAPABILITY);
   const documents = await readKnowledgeDocuments(request.workspacePath);
   const graph = buildKnowledgeGraph(documents);
   const sourcesArtifact: KnowledgeSourcesArtifact = {
@@ -352,7 +357,7 @@ export async function rebuildKnowledgeIndex(
     version: 1,
     episodes: graph.episodes
   };
-  const manifest: KnowledgeIndexManifest = {
+  const indexManifest: KnowledgeIndexManifest = {
     kind: "novelfabric.knowledge.index",
     version: 1,
     sourceCount: documents.length,
@@ -391,7 +396,7 @@ export async function rebuildKnowledgeIndex(
     },
     {
       path: MANIFEST_ARTIFACT_PATH,
-      content: stableJson(manifest),
+      content: stableJson(indexManifest),
       reason: "knowledge rebuild manifest"
     }
   ] as const) {
@@ -400,7 +405,8 @@ export async function rebuildKnowledgeIndex(
       path: artifact.path,
       content: artifact.content,
       actor: request.actor,
-      reason: request.reason ?? artifact.reason
+      reason: request.reason ?? artifact.reason,
+      authorizedCapability: KNOWLEDGE_REBUILD_CAPABILITY
     });
     writes.push(summarizeWrite(write));
   }
@@ -551,6 +557,8 @@ export async function recallKnowledge(request: RecallRequest): Promise<RecallRes
 export async function buildContextPack(
   request: ContextPackBuildRequest
 ): Promise<ContextPackBuildResult> {
+  const manifest = await readCapabilityManifest(request.workspacePath);
+  requireCapability(manifest, request.actor, KNOWLEDGE_QUERY_CAPABILITY);
   const query = contextPackQuery(request);
   const limit = normalizePositiveLimit(request.limit, CONTEXT_PACK_DEFAULT_LIMIT);
   const quick = await recallKnowledge({
@@ -605,7 +613,8 @@ export async function buildContextPack(
     path: outputPath,
     content,
     actor: request.actor,
-    reason: request.reason ?? "context-pack build"
+    reason: request.reason ?? "context-pack build",
+    authorizedCapability: KNOWLEDGE_QUERY_CAPABILITY
   });
   return {
     outputPath: write.path,
@@ -758,7 +767,6 @@ function buildKnowledgeGraph(documents: readonly SourceDocument[]): {
         citation: episode.citation
       };
       edges.set(containsEdge.id, containsEdge);
-
     }
   }
 

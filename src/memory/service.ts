@@ -24,6 +24,8 @@ export type MemoryRecallResult = {
   readonly query: string;
   readonly results: readonly MemoryRecallHit[];
   readonly resultCount: number;
+  readonly deniedCount: number;
+  readonly redactedCount: number;
 };
 
 export type MemoryRecallHit = {
@@ -107,17 +109,32 @@ export type SharedMemoryProposalArtifact = {
 type ProposalWriteSummary = Pick<WorkspaceFileWriteResult, "path" | "hash" | "bytes" | "auditPath">;
 
 const MEMORY_RECALL_CAPABILITY = "memory.recall";
+const MEMORY_READ_PROFILE_CAPABILITY_PREFIX = "memory.read_profile:";
 const MEMORY_APPEND_CAPABILITY = "memory.write_own";
 const MEMORY_PROPOSE_SHARED_CAPABILITY = "memory.propose_shared";
 const MEMORY_APPLY_SHARED_CAPABILITY = "memory.apply_shared";
 const SHARED_MEMORY_PATH = "memory/global/shared.md";
 
+type CapabilityManifest = Awaited<ReturnType<typeof readCapabilityManifest>>;
+
+type MemorySearchSelection = {
+  readonly paths: readonly string[];
+  readonly deniedCount: number;
+  readonly redactedCount: number;
+};
+
 export async function recallMemory(request: MemoryRecallRequest): Promise<MemoryRecallResult> {
-  await requireAnyCapability(request.workspacePath, request.actor, [MEMORY_RECALL_CAPABILITY]);
+  const manifest = await readCapabilityManifest(request.workspacePath);
+  requireCapabilities(manifest, request.actor, [MEMORY_RECALL_CAPABILITY]);
   const queryTerms = tokenize(request.query);
-  const candidates = await memorySearchPaths(request.workspacePath, request.profile);
+  const search = await memorySearchPaths(
+    request.workspacePath,
+    request.actor,
+    request.profile,
+    manifest
+  );
   const hits: MemoryRecallHit[] = [];
-  for (const sourcePath of candidates) {
+  for (const sourcePath of search.paths) {
     const read = await readWorkspaceFile({
       workspacePath: request.workspacePath,
       path: sourcePath
@@ -148,7 +165,9 @@ export async function recallMemory(request: MemoryRecallRequest): Promise<Memory
           right.score - left.score || left.path.localeCompare(right.path, "zh-Hans-CN")
       )
       .slice(0, limit),
-    resultCount: Math.min(hits.length, limit)
+    resultCount: Math.min(hits.length, limit),
+    deniedCount: search.deniedCount,
+    redactedCount: search.redactedCount
   };
 }
 
@@ -284,15 +303,32 @@ export async function applySharedMemoryProposal(
 
 async function memorySearchPaths(
   workspacePath: string,
-  profile: string
-): Promise<readonly string[]> {
+  actor: string,
+  profile: string,
+  manifest: CapabilityManifest
+): Promise<MemorySearchSelection> {
   const paths = new Set<string>();
-  for (const base of ["memory/global", "memory/branches", "memory/chapters"]) {
-    await addGlobbedMemoryPaths(workspacePath, base, paths);
+  await addGlobbedMemoryPaths(workspacePath, "memory/global", paths);
+
+  if (canReadProfileMemory(manifest, actor, profile)) {
+    await addGlobbedMemoryPaths(workspacePath, `memory/agents/${safePathSegment(profile)}`, paths);
+    await addOptionalMemoryPath(
+      workspacePath,
+      `memory/agents/${safePathSegment(profile)}.md`,
+      paths
+    );
+    return {
+      paths: [...paths].sort((left, right) => left.localeCompare(right, "zh-Hans-CN")),
+      deniedCount: 0,
+      redactedCount: 0
+    };
   }
-  await addGlobbedMemoryPaths(workspacePath, `memory/agents/${safePathSegment(profile)}`, paths);
-  await addOptionalMemoryPath(workspacePath, `memory/agents/${safePathSegment(profile)}.md`, paths);
-  return [...paths].sort((left, right) => left.localeCompare(right, "zh-Hans-CN"));
+
+  return {
+    paths: [...paths].sort((left, right) => left.localeCompare(right, "zh-Hans-CN")),
+    deniedCount: 1,
+    redactedCount: 1
+  };
 }
 
 async function addGlobbedMemoryPaths(
@@ -430,11 +466,30 @@ async function requireAnyCapability(
   capabilities: readonly string[]
 ): Promise<void> {
   const manifest = await readCapabilityManifest(workspacePath);
+  requireCapabilities(manifest, actor, capabilities);
+}
+
+function requireCapabilities(
+  manifest: CapabilityManifest,
+  actor: string,
+  capabilities: readonly string[]
+): void {
   if (capabilities.some((capability) => actorHasCapability(manifest, actor, capability))) return;
   throw new CommandFailure(
     "capability_denied",
     `Actor '${actor}' does not have any required capability: ${capabilities.join(", ")}.`,
     3
+  );
+}
+
+function canReadProfileMemory(
+  manifest: CapabilityManifest,
+  actor: string,
+  profile: string
+): boolean {
+  return (
+    actor === profile ||
+    actorHasCapability(manifest, actor, `${MEMORY_READ_PROFILE_CAPABILITY_PREFIX}${profile}`)
   );
 }
 

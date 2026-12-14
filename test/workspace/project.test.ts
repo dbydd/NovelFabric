@@ -39,9 +39,16 @@ describe("project and workspace materialization services", () => {
     });
     expect(result.created).toContain("project.json");
     expect(result.created).toContain(".novelfabric/capabilities.toml");
+    expect(result.created).toContain("imports/normalized");
+    expect(result.created).toContain("simulation/active-session.txt");
     await expect(fs.readFile(path.join(workspacePath, "project.md"), "utf8")).resolves.toContain(
       "# Clockwork City"
     );
+    const normalizedStat = await fs.stat(path.join(workspacePath, "imports", "normalized"));
+    expect(normalizedStat.isDirectory()).toBe(true);
+    await expect(
+      fs.readFile(path.join(workspacePath, "simulation", "active-session.txt"), "utf8")
+    ).resolves.toBe("");
 
     const inspected = await inspectProject(workspacePath);
     expect(inspected.valid).toBe(true);

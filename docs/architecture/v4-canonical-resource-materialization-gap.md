@@ -120,3 +120,23 @@ Status after the scope reset:
 - the previous canonical-materialization plan is superseded by this agent-generated resource filling gap;
 - deterministic canonical projection code should be removed from the core surface;
 - the next valid implementation slice is to keep basic tools and make model/agent-generated proposals the only path for semantic workspace content.
+
+### 8.1 Latest evidence update (2026-06-16)
+
+Latest post-cards closeout evidence updates the status without closing the gap:
+
+- focused cards/workflow coverage is now represented in the repo and the latest verified chain reports `npx vitest run test/cards/proposals.test.ts` passing `10/10`, `npm test -- test/workflow/index.test.ts` passing `16/16`, and `npm run typecheck` passing;
+- the same chain reports `npx prettier --check src/cards/proposals.ts test/cards/proposals.test.ts test/workflow/index.test.ts src/workflow/index.ts src/memory/service.ts` passing;
+- Route A1 already reduced `cards.propose` to a scaffold/proposal shell, and the current cards substantive line now proves that the green path has moved beyond that earlier scaffold/world-only weak-evidence state;
+- Route A2 had already advanced the real-path evidence boundary for `memory/global`, `memory/chapters`, `memory/agents`, and `timeline/branches`, which are no longer only allowed-empty roots on the green path because workflow closeout now records artifact evidence for those canonical locations;
+- a fresh kept-workspace hard acceptance run now exists: `NOVELFABRIC_KEEP_PI_ACCEPTANCE_WORKSPACE=1 npm run test:pi-acceptance` produced a real workspace, runtime root, workflow trace, audit JSONL, canonical context-pack artifacts, and saved semantic JSON output through the NovelFabric-owned pi path;
+- the current green path therefore proves a broader partial real-path completeness picture across cards, memory, timeline, workflow closeout, and a real semantic runtime/content path, but it still does not prove final canonical semantic resource filling at PASS/archive level.
+
+Why the gap remains open:
+
+1. the repo now has stronger partial real-path completeness evidence, but it still does not have archive-ready proof of full canonical business closeout;
+2. the new hard acceptance run stops at import/context-pack plus saved semantic output and does not yet materialize PASS-grade canonical card, memory, timeline, simulation, report, and writing artifacts in one real path;
+3. browser-backed archive closeout evidence is still incomplete because the attempted `npm run test:e2e:workflow` run produced trace/network artifacts and a narrowed blocker, but not a passing browser closeout verdict;
+4. the latest truthful acceptance outcome is therefore still `PARTIAL`, not closed or archived, and the acceptance report must be refreshed to reflect the newest runtime/browser evidence.
+
+This document stays active until a real-path run demonstrates model-backed or proposal/apply-backed canonical card, memory, timeline, simulation, and writing resources with provenance, audit, substantive content evidence, and acceptance-grade archival proof.

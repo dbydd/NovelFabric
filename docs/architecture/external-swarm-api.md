@@ -11,7 +11,7 @@ The API is intentionally generic. It is not an OpenAlice adapter and it does not
 - Callers communicate with NovelFabric over HTTP or the generic client script.
 - Callers never import Rust modules or write into NovelFabric's data directory directly.
 - NovelFabric persists all accepted external source material as text/JSON files under the target project.
-- Derived indexes remain derived. The source of truth is the accepted item text, inference manifest, simulation log, swarm round, and report markdown.
+- Derived indexes remain derived. The source of truth is the accepted item text, inference manifests, context markdown, session JSON, swarm round JSON, role-reasoning markdown, and report markdown.
 - Agent-facing skills/scripts may wrap the HTTP API, but they must keep the request schema generic.
 
 ## Endpoint contract
@@ -39,10 +39,7 @@ Request shape:
       "metadata": { "symbol": "AAPL" }
     }
   ],
-  "questions": [
-    "What impacts are plausible?",
-    "Which uncertainties should be monitored?"
-  ],
+  "questions": ["What impacts are plausible?", "Which uncertainties should be monitored?"],
   "context": {
     "entity_cards": [
       {
@@ -125,9 +122,12 @@ Reads the persisted inference manifest by id and returns the same response shape
 
 ## Text artifact layout
 
-For a request with `domain = market-impact`, NovelFabric creates/reuses project slug `external-market-impact` and stores artifacts like:
+For a request with `domain = market-impact`, NovelFabric creates/reuses project slug `external-market-impact` and currently stores the minimum implemented artifact set like:
 
 ```text
+external/
+└─ inferences/<inference-id>.json
+
 projects/external-market-impact/
 ├─ external/
 │  ├─ context/<inference-id>.md
@@ -135,11 +135,12 @@ projects/external-market-impact/
 │  ├─ inferences/<inference-id>.json
 │  ├─ reports/<inference-id>.md
 │  └─ role-reasoning/<inference-id>/*.md
-├─ memory/global/external/<inference-id>/entries/*.md
-├─ simulation/sessions/<session-id>.json
-├─ simulation/logs/<session-id>.md
-└─ simulation/swarm/<session-id>/round-0001.json
+└─ simulation/
+   ├─ sessions/<session-id>.json
+   └─ swarm/<session-id>/round-0001.json
 ```
+
+This document intentionally describes only the currently implemented minimum artifact contract. It does **not** currently promise `memory/global/external/<inference-id>/entries/*.md` or `simulation/logs/<session-id>.md` materialization.
 
 The markdown item files are citations. Reports and manifests must refer to those paths rather than hiding the evidence inside opaque state.
 
@@ -168,12 +169,13 @@ Compatibility rules:
 
 Required test coverage before replacing internals:
 
-- golden JSON fixture for a Hermes/TraderAlice-style request and response
-- serializer test for the full `ExternalSwarmInferenceResponse`
-- HTTP `POST /api/external/swarm-inferences` shape test
-- HTTP `GET /api/external/swarm-inferences/{inference_id}` shape test
-- artifact path tests for manifest/report/items/session/swarm rounds/context/role reasoning
-- MCP parity tests in `docs/architecture/external-swarm-mcp.md`
+- shared golden JSON fixtures under `fixtures/external-swarm/` for request / response / MCP infer / require-context / tool list
+- serializer-style response shape coverage for the full `ExternalSwarmInferenceResponse`
+- HTTP `POST /api/external/swarm-inferences` shape test consuming the shared fixtures
+- HTTP `GET /api/external/swarm-inferences/{inference_id}` shape test consuming the shared fixtures
+- artifact path tests for manifest/report/items/session/swarm rounds/context/role reasoning/global manifest
+- MCP parity tests in `docs/architecture/external-swarm-mcp.md` consuming the shared fixtures
+- acceptance/contract fixture existence checks so the frozen contract cannot silently lose its golden inputs
 
 ## Idempotency and audit
 

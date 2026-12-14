@@ -21,13 +21,44 @@ NovelFabric 当前主线是一个位于仓库根目录的 **V4 TypeScript mono a
 
 ## 快速开始
 
-安装依赖：
+### Prerequisites
+
+- Node / npm：使用仓库当前声明的 `engines` 与 `packageManager`（见 `package.json`），推荐按 `PROJECT.md` 中的 Volta-managed Node/npm 执行
+- 安装依赖：`npm install`
+- 若要跑 Playwright 浏览器门禁：确保本机已有 Playwright 浏览器缓存/安装
+- 若要跑 `test:pi-acceptance`：需提前准备 NovelFabric-owned pi config（默认 `~/.config/novelfabric/pi/`）以及可用的外部 LLM credentials；缺失时该门禁会失败而不是跳过
+
+### First 10 minutes
 
 ```sh
 npm install
+npm run cli -- config path --json
+npm run cli -- workspace doctor --path fixtures/workspaces/valid-basic --json
+npm run cli -- web demo --port 50021 --dry-run --json
 ```
 
-根目录验证命令：
+### Verify matrix
+
+Quick verify（本地默认回归入口）：
+
+```sh
+npm run verify:quick
+```
+
+Full verify（完整本地/浏览器门禁；会包含较慢的 workflow E2E，但不包含需要外部凭据的 pi 内容门禁）：
+
+```sh
+npm run verify:full
+```
+
+Credentials required（需要 NovelFabric pi config + 可用模型/密钥；默认不包含在 `verify:full` 或 `test:acceptance` 中）：
+
+```sh
+npm run test:pi-acceptance
+npm run test:pi-sdk-acceptance
+```
+
+等价根目录验证命令：
 
 ```sh
 npm run typecheck
@@ -35,6 +66,7 @@ npm run lint
 npm test
 npm run build
 npm run web:build
+npm run format:check
 ```
 
 常用 CLI smoke：
@@ -45,12 +77,17 @@ npm run cli -- workspace doctor --path fixtures/workspaces/valid-basic --json
 npm run cli -- web demo --port 50021 --dry-run --json
 ```
 
-Playwright 工作流验收：
+`test:acceptance` 当前仅覆盖仓库内 acceptance/workflow contract 与 verify 分层一致性，不会自动拉起 `test:pi-acceptance`。若需要内容级 LLM 证明，请单独运行上面的 credentials-required 门禁。
+
+Playwright 浏览器门禁分层：
 
 ```sh
 npm run test:e2e
 npm run test:e2e:workflow
 ```
+
+- `test:e2e`：稳定的浏览器基础门禁
+- `test:e2e:workflow`：更重的 source-workflow 浏览器证据门禁，使用 canonical fixture `fixtures/acceptance/test_novel.txt`
 
 ## 配置
 
@@ -70,6 +107,25 @@ $XDG_CONFIG_HOME/novelfabric/pi/
 ```text
 $HOME/.config/novelfabric/pi/
 ```
+
+初始化 NovelFabric-owned runtime envelope：
+
+```sh
+npm run cli -- runtime materialize --actor main_agent --json
+```
+
+`runtime materialize` 现在会写出：
+
+- NovelFabric-owned `settings.json` / Web-safe policy / metadata-only extension records
+- 最小 model-role skeleton：workflow `modelDefaults=generic-writer`，acceptance `testModelDefaults=flash-vibe`
+- 占位 provider 值，提醒后续在仓库外补真实 provider/credentials
+
+`runtime materialize` 不会做的事：
+
+- 不写入真实 credentials 或 provider secrets
+- 不放宽 `allowGlobalPiConfig: false` 或 Web-safe tool policy
+- 不把 metadata-only extensions 变成已安装可执行扩展
+- 不让 `npm run test:pi-acceptance` 自动通过；该门禁仍要求外部可用模型与凭据
 
 配置优先级：
 

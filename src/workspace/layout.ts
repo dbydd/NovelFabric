@@ -13,6 +13,7 @@ export const canonicalLayout: readonly LayoutEntry[] = [
   { path: "project.json", kind: "file", surface: "content", required: true },
   { path: "imports", kind: "directory", surface: "content", required: true },
   { path: "imports/source", kind: "directory", surface: "content", required: true },
+  { path: "imports/normalized", kind: "directory", surface: "content", required: true },
   { path: ".novelfabric", kind: "directory", surface: "scaffold", required: true },
   { path: ".novelfabric/workspace.json", kind: "file", surface: "scaffold", required: true },
   {

@@ -73,7 +73,14 @@ describe("project and workspace CLI commands", () => {
       expect(materialized.envelope.command).toBe("workspace materialize");
       expect(materialized.envelope.data["valid"]).toBe(true);
       expect(materialized.envelope.data["created"]).toContain("reports");
+      expect(materialized.envelope.data["created"]).not.toContain("imports/normalized");
+      expect(materialized.envelope.data["created"]).not.toContain("simulation/active-session.txt");
     }
+    const normalizedStat = await fs.stat(path.join(workspacePath, "imports", "normalized"));
+    expect(normalizedStat.isDirectory()).toBe(true);
+    await expect(
+      fs.readFile(path.join(workspacePath, "simulation", "active-session.txt"), "utf8")
+    ).resolves.toBe("");
 
     const inspected = await runMainCli([
       "workspace",

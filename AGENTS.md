@@ -24,24 +24,24 @@ V4 的方向不是继续扩大旧后端 agent runtime，而是：
 
 进入仓库后，不要自行搜索猜测上下文，按下面的显式索引读：
 
-| 顺序 | 文件                                                                                                   | 用途                                                                        | 何时必须读                                                             |
-| ---- | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| 1    | `PROJECT.md`                                                                                           | 项目总览、技术栈、source of truth 索引                                      | 所有任务                                                               |
-| 2    | `PRODUCT_SPEC.md`                                                                                      | 原始产品规格、文本优先与小说创作核心需求                                    | 所有架构/功能任务                                                      |
-| 3    | `PRODUCT_SPEC_2.md`                                                                                    | v2 agent runtime 收束：受限文本智能体、skill-first、安全一致性              | 所有 agent/runtime/simulation 任务                                     |
-| 4    | `CODEX_INFO.md`                                                                                        | 当前真实状态、历史坑点、端口/LLM/provider 约束                              | 所有继续开发任务                                                       |
-| 5    | `STATE.md`                                                                                             | 当前状态摘要与质量门禁提示                                                  | 所有继续开发任务                                                       |
-| 6    | `docs/architecture/mirofish-fusion-plan.md`                                                            | MiroFish 融合边界、模块映射、禁止路线                                       | MiroFish / RAG / 群体智能 / 报告相关任务                               |
-| 7    | `docs/architecture/story-graph-rag.md`                                                                 | StoryGraph / StoryRAG 数据模型、检索工具、派生索引约束                      | graph / rag / knowledge / memory 检索任务                              |
-| 8    | `docs/architecture/story-swarm-runtime.md`                                                             | StorySwarm / ReportAgent 轮次、结构化输出、一致性检查                       | simulation / swarm / report / interview 任务                           |
-| 9    | `docs/architecture/implementation-roadmap-story-systems.md`                                            | 文件级实现路线图、milestone、测试命令                                       | 实现 StoryGraph/RAG/Swarm/ReportAgent 时                               |
-| 10   | `docs/architecture/v3-usability-plan.md`                                                               | v3 可用性阶段入口：LLM 拆书、LLM 健康检查、技能卡调用证据、按钮反馈         | v3 / usability / 拆书 / LLM / provider / model / skill invocation 任务 |
-| 11   | `docs/architecture/archive/v4-mono-staging-agents.md`（改名前为 `backend_v2/AGENTS.md`）              | V4 staging 阶段本地约束归档                                                 | 追溯 V4 staging 约束或历史迁移语境时                                   |
-| 12   | `docs/architecture/v4-cli-workspace-harness-plan.md`                                                   | V4 当前 CLI-first workspace harness 主规划                                  | V4 架构/实现任务                                                       |
-| 13   | `docs/architecture/v4-canonical-resource-materialization-gap.md`                                       | V4 当前活跃 gap：canonical cards/memory/timeline/simulation/chapters 完整性 | V4 拆书/卡片/记忆/时间线/推演/写作任务                                 |
-| 14   | `docs/architecture/v4-cli-command-contract.md`                                                         | V4 当前 CLI 命令契约、capability、错误码                                    | V4 CLI / bridge / Web shell 任务                                       |
-| 15   | `docs/architecture/novelfabric_v2backend_workspace_style_backend.md`（改名前为 `backend_v2/...`）      | V4 workspace/mono app 历史规划输入                                          | V4 架构/实现任务                                                       |
-| 16   | `docs/architecture/novelfabric_v2backend_workspace_style_backend.zh.md`（改名前为 `backend_v2/...`）   | V4 历史规划输入中文版                                                       | V4 架构/实现任务                                                       |
+| 顺序 | 文件                                                                                                 | 用途                                                                        | 何时必须读                                                             |
+| ---- | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| 1    | `PROJECT.md`                                                                                         | 项目总览、技术栈、source of truth 索引                                      | 所有任务                                                               |
+| 2    | `PRODUCT_SPEC.md`                                                                                    | 原始产品规格、文本优先与小说创作核心需求                                    | 所有架构/功能任务                                                      |
+| 3    | `PRODUCT_SPEC_2.md`                                                                                  | v2 agent runtime 收束：受限文本智能体、skill-first、安全一致性              | 所有 agent/runtime/simulation 任务                                     |
+| 4    | `CODEX_INFO.md`                                                                                      | 当前真实状态、历史坑点、端口/LLM/provider 约束                              | 所有继续开发任务                                                       |
+| 5    | `STATE.md`                                                                                           | 当前状态摘要与质量门禁提示                                                  | 所有继续开发任务                                                       |
+| 6    | `docs/architecture/mirofish-fusion-plan.md`                                                          | MiroFish 融合边界、模块映射、禁止路线                                       | MiroFish / RAG / 群体智能 / 报告相关任务                               |
+| 7    | `docs/architecture/story-graph-rag.md`                                                               | StoryGraph / StoryRAG 数据模型、检索工具、派生索引约束                      | graph / rag / knowledge / memory 检索任务                              |
+| 8    | `docs/architecture/story-swarm-runtime.md`                                                           | StorySwarm / ReportAgent 轮次、结构化输出、一致性检查                       | simulation / swarm / report / interview 任务                           |
+| 9    | `docs/architecture/implementation-roadmap-story-systems.md`                                          | 文件级实现路线图、milestone、测试命令                                       | 实现 StoryGraph/RAG/Swarm/ReportAgent 时                               |
+| 10   | `docs/architecture/v3-usability-plan.md`                                                             | v3 可用性阶段入口：LLM 拆书、LLM 健康检查、技能卡调用证据、按钮反馈         | v3 / usability / 拆书 / LLM / provider / model / skill invocation 任务 |
+| 11   | `docs/architecture/archive/v4-mono-staging-agents.md`（改名前为 `backend_v2/AGENTS.md`）             | V4 staging 阶段本地约束归档                                                 | 追溯 V4 staging 约束或历史迁移语境时                                   |
+| 12   | `docs/architecture/v4-cli-workspace-harness-plan.md`                                                 | V4 当前 CLI-first workspace harness 主规划                                  | V4 架构/实现任务                                                       |
+| 13   | `docs/architecture/v4-canonical-resource-materialization-gap.md`                                     | V4 当前活跃 gap：canonical cards/memory/timeline/simulation/chapters 完整性 | V4 拆书/卡片/记忆/时间线/推演/写作任务                                 |
+| 14   | `docs/architecture/v4-cli-command-contract.md`                                                       | V4 当前 CLI 命令契约、capability、错误码                                    | V4 CLI / bridge / Web shell 任务                                       |
+| 15   | `docs/architecture/novelfabric_v2backend_workspace_style_backend.md`（改名前为 `backend_v2/...`）    | V4 workspace/mono app 历史规划输入                                          | V4 架构/实现任务                                                       |
+| 16   | `docs/architecture/novelfabric_v2backend_workspace_style_backend.zh.md`（改名前为 `backend_v2/...`） | V4 历史规划输入中文版                                                       | V4 架构/实现任务                                                       |
 
 如果任务与 MiroFish 融合、群体智能、RAG、推演增强、报告 agent 有关，**第 6-9 份文档必读**。如果任务与 v3 可用性、LLM 拆书、provider/model 配置、技能卡调用证据或按钮反馈有关，**第 10 份文档必读**。如果任务与 V4、pi/Hermes 工作区化、CLI 拆分、XDG 模板配置、根目录 V4 mono app（旧 staging 名 `backend_v2` / `novelfabric_v4_mono`）有关，**第 12-16 份文档必读**；第 11 份只用于追溯 staging 约束。不要假设可以靠搜索补齐这些约束。
 
@@ -64,7 +64,7 @@ V4 的方向不是继续扩大旧后端 agent runtime，而是：
 - 不默认给 NovelFabric 管理的角色资产隐式 shell / 任意网络 / 任意路径权限；即使外部 agent 有系统能力，也必须通过 NovelFabric CLI 原语写入项目事实。
 - 关键资产必须有保护：`soul.md`、`memory.md`、核心卡片、关键时间点记忆。
 - 后端 LLM provider 适配、role model config、healthcheck 在 V4 中视为旧路径，不继续扩展为主线。
-- V4 mono app 仍需要面向非技术网页用户的 LLM 运行时，但该运行时应是对 pi agent SDK 的受控包装：使用 NovelFabric 自己约定的配置路径（默认 `~/.config/novelfabric/pi/`）、NovelFabric 安装/管理的 sandbox/permission/CLI-only-write extensions，并默认阻止 raw `bash`、raw `write/edit`、任意网络和任意路径访问。
+- V4 mono app 仍需要面向非技术网页用户的 LLM 运行时，但该运行时应是对 pi agent SDK 的受控包装：使用 NovelFabric 自己约定的配置路径（默认 `~/.config/novelfabric/pi/`）、NovelFabric 安装/管理的 runtime policy metadata 与宿主注入的 sandbox/path guard、permission gate、CLI-only-write custom tools（当前不是 runtime root 内已安装/已加载的可执行 extension package），并默认阻止 raw `bash`、raw `write/edit`、任意网络和任意路径访问。
 - 集群推演 / external swarm inference 是已有外部依赖面，不等同于旧 LLM adapter；V4 必须保持其 HTTP/MCP API 兼容。
 
 #### 当前 V4 handoff 状态

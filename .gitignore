@@ -12,4 +12,7 @@ coverage/
 test*
 !test/
 !test/**
+!test_novel.txt
+!fixtures/acceptance/
+!fixtures/acceptance/**
 .alma-snapshots

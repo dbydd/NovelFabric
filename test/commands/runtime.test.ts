@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import fs from "node:fs/promises";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -35,12 +36,83 @@ describe("runtime command module", () => {
     expect(extensions).toBeDefined();
     if (extensions !== undefined) {
       expect(commandNames(extensions)).toEqual(expect.arrayContaining(["list", "validate"]));
+      expect(extensions.description()).toContain("metadata-only extension records");
+      const list = findCommand(extensions, "list");
+      expect(list).toBeDefined();
+      expect(list?.description()).toContain("metadata-only runtime extension placeholders");
+      expect(list?.description()).toContain("not executable extension packages");
+      const validate = findCommand(extensions, "validate");
+      expect(validate).toBeDefined();
+      expect(validate?.description()).toContain("metadata-only runtime extension record files");
     }
+
+    const materialize = findCommand(runtime, "materialize");
+    expect(materialize).toBeDefined();
+    expect(materialize?.description()).toContain("metadata-only extension records");
 
     const policy = findCommand(runtime, "policy");
     expect(policy).toBeDefined();
     if (policy !== undefined) {
       expect(commandNames(policy)).toContain("inspect");
+    }
+  });
+
+  it("materialize returns the role skeleton state without claiming credentials or executable extensions", async () => {
+    const configHome = await mkdtemp(path.join(os.tmpdir(), "novelfabric-runtime-cli-"));
+    try {
+      const materialize = await runCli(
+        ["runtime", "materialize", "--actor", "main_agent", "--json"],
+        {
+          HOME: configHome,
+          XDG_CONFIG_HOME: configHome
+        }
+      );
+
+      expect(materialize.command).toBe("runtime materialize");
+      expect(materialize.data.actor).toBe("main_agent");
+      expect(materialize.data.roleSkeletonTemplate.workflow).toEqual({
+        provider: "replace-with-provider",
+        model: "generic-writer",
+        thinking: "medium",
+        purpose: "production"
+      });
+      expect(materialize.data.roleSkeletonTemplate.acceptance).toEqual({
+        provider: "replace-with-provider",
+        model: "flash-vibe",
+        thinking: "medium",
+        purpose: "testing"
+      });
+      expect(materialize.data.initializationState).toEqual({
+        settingsMaterialized: true,
+        roleSkeletonSeeded: true,
+        providerCredentialsRequired: true,
+        metadataOnlyExtensions: true
+      });
+      expect(materialize.data.nextSteps).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining("credentials"),
+          expect.stringContaining("generic-writer"),
+          expect.stringContaining("flash-vibe"),
+          expect.stringContaining("host-injected adapters")
+        ])
+      );
+
+      const settingsPath = path.join(configHome, "novelfabric", "pi", "settings.json");
+      const settings = JSON.parse(await fs.readFile(settingsPath, "utf8")) as Record<
+        string,
+        unknown
+      >;
+      expect(settings["allowGlobalPiConfig"]).toBe(false);
+      expect(settings["defaultProvider"]).toBe("replace-with-provider");
+      expect(settings["defaultModel"]).toBe("generic-writer");
+      expect(settings["testModelDefaults"]).toEqual({
+        provider: "replace-with-provider",
+        model: "flash-vibe",
+        thinking: "medium",
+        purpose: "testing"
+      });
+    } finally {
+      await rm(configHome, { recursive: true, force: true });
     }
   });
 
@@ -86,6 +158,20 @@ function commandNames(parent: Command): readonly string[] {
   return parent.commands.map((command) => command.name());
 }
 
+async function runCli(
+  args: readonly string[],
+  environment: Record<string, string>
+): Promise<RuntimeMaterializeCliEnvelope> {
+  const { stdout } = await execFileAsync("npx", ["tsx", CLI_PATH, ...args], {
+    env: makeEnvironment(environment)
+  });
+  const parsed: unknown = JSON.parse(stdout.trim());
+  if (!isRuntimeMaterializeCliEnvelope(parsed)) {
+    throw new Error(`Unexpected runtime materialize envelope: ${stdout}`);
+  }
+  return parsed;
+}
+
 async function runCliExpectingFailure(
   args: readonly string[],
   environment: Record<string, string>
@@ -119,6 +205,25 @@ function parseRuntimeDoctorEnvelope(stdout: string): RuntimeDoctorCliEnvelope {
   return parsed;
 }
 
+type RuntimeMaterializeCliEnvelope = {
+  readonly ok: true;
+  readonly command: "runtime materialize";
+  readonly data: {
+    readonly actor: string;
+    readonly roleSkeletonTemplate: {
+      readonly workflow: Record<string, unknown>;
+      readonly acceptance: Record<string, unknown>;
+    };
+    readonly initializationState: {
+      readonly settingsMaterialized: boolean;
+      readonly roleSkeletonSeeded: boolean;
+      readonly providerCredentialsRequired: boolean;
+      readonly metadataOnlyExtensions: boolean;
+    };
+    readonly nextSteps: readonly string[];
+  };
+};
+
 type RuntimeDoctorCliEnvelope = {
   readonly ok: true;
   readonly command: "runtime doctor";
@@ -134,6 +239,20 @@ type RuntimeDoctorDiagnostic = {
   readonly reason?: string;
   readonly missingExports?: readonly string[];
 };
+
+function isRuntimeMaterializeCliEnvelope(value: unknown): value is RuntimeMaterializeCliEnvelope {
+  return (
+    isRecord(value) &&
+    value["ok"] === true &&
+    value["command"] === "runtime materialize" &&
+    isRecord(value["data"]) &&
+    typeof value["data"]["actor"] === "string" &&
+    isRecord(value["data"]["roleSkeletonTemplate"]) &&
+    isRecord(value["data"]["initializationState"]) &&
+    Array.isArray(value["data"]["nextSteps"]) &&
+    value["data"]["nextSteps"].every((step) => typeof step === "string")
+  );
+}
 
 function isRuntimeDoctorCliEnvelope(value: unknown): value is RuntimeDoctorCliEnvelope {
   return (

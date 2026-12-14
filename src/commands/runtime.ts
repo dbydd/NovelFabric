@@ -24,7 +24,9 @@ export function addRuntimeCommands(program: Command): void {
 
   runtime
     .command("doctor")
-    .description("Validate NovelFabric pi runtime config, policy, and extension metadata")
+    .description(
+      "Validate NovelFabric pi runtime config, policy, and metadata-only extension records"
+    )
     .option("--json", "Print machine-readable JSON")
     .action(async (options: JsonOutputOptions) => {
       const sdk = await inspectPiSdkAvailability();
@@ -81,7 +83,9 @@ export function addRuntimeCommands(program: Command): void {
 
   runtime
     .command("materialize")
-    .description("Materialize safe NovelFabric pi runtime settings, policy, and extension metadata")
+    .description(
+      "Materialize the NovelFabric-owned pi runtime envelope, including workflow/acceptance model-role skeleton settings, Web-safe policy, and metadata-only extension records"
+    )
     .requiredOption("--actor <actor>", "Default actor for generated runtime settings")
     .option("--json", "Print machine-readable JSON")
     .action(async (options: RuntimeMaterializeOptions) => {
@@ -101,11 +105,13 @@ export function addRuntimeCommands(program: Command): void {
 
   const extensions = runtime
     .command("extensions")
-    .description("Inspect NovelFabric pi runtime extension metadata");
+    .description("Inspect NovelFabric pi runtime metadata-only extension records");
 
   extensions
     .command("list")
-    .description("List bundled NovelFabric runtime extension metadata placeholders")
+    .description(
+      "List bundled NovelFabric metadata-only runtime extension placeholders (not executable extension packages)"
+    )
     .option("--json", "Print machine-readable JSON")
     .action((options: JsonOutputOptions) => {
       writeJson({
@@ -120,7 +126,7 @@ export function addRuntimeCommands(program: Command): void {
 
   extensions
     .command("validate")
-    .description("Validate materialized NovelFabric runtime extension metadata files")
+    .description("Validate materialized NovelFabric metadata-only runtime extension record files")
     .option("--json", "Print machine-readable JSON")
     .action(async (options: JsonOutputOptions) => {
       const extensionsStatus = await validateRuntimeExtensions(readProcessEnvironment());
